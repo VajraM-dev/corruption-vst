@@ -4,7 +4,8 @@
 
 CorruptAudioProcessor::CorruptAudioProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
-    : AudioProcessor(BusesProperties()),
+    : AudioProcessor(BusesProperties()
+                     .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
 #else
     :
 #endif
@@ -40,9 +41,9 @@ CorruptAudioProcessor::createParameterLayout()
 
 //==============================================================================
 const juce::String CorruptAudioProcessor::getName() const { return JucePlugin_Name; }
-bool CorruptAudioProcessor::acceptsMidi()  const { return false; }
+bool CorruptAudioProcessor::acceptsMidi()  const { return true; }
 bool CorruptAudioProcessor::producesMidi() const { return true; }
-bool CorruptAudioProcessor::isMidiEffect() const { return true; }
+bool CorruptAudioProcessor::isMidiEffect() const { return false; }
 double CorruptAudioProcessor::getTailLengthSeconds() const { return 0.0; }
 int  CorruptAudioProcessor::getNumPrograms() { return 1; }
 int  CorruptAudioProcessor::getCurrentProgram() { return 0; }
@@ -64,9 +65,13 @@ void CorruptAudioProcessor::prepareToPlay(double sampleRate, int)
 void CorruptAudioProcessor::releaseResources() {}
 
 #ifndef JucePlugin_PreferredChannelConfigurations
-bool CorruptAudioProcessor::isBusesLayoutSupported(const BusesLayout&) const
+bool CorruptAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
-    return true; // MIDI effect: no audio buses needed
+    // Accept stereo or disabled output; pass-through audio otherwise untouched
+    const auto& out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo()
+        || out == juce::AudioChannelSet::mono()
+        || out.isDisabled();
 }
 #endif
 
