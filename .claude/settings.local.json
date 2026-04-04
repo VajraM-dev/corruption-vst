@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(wc -l \"C:/Prathamesh/Codes/corrupt_vst/corrupt/Source/\"*.*)",
+      "Bash(bash:*)",
+      "Bash(cmd //c \"where msbuild\")",
+      "Read(//c//**)",
+      "Read(//c/Program Files/Microsoft Visual Studio/**)",
+      "Bash(cmd //c \"dir \\\\\"C:\\\\\\\\Program Files\\\\\\\\Microsoft Visual Studio\\\\\" /b 2>&1\")",
+      "Bash(cmd //c \"dir C:\\\\\\\\JUCE /b 2>&1\")",
+      "Bash(cmd /c \"dir \\\\\"C:\\\\\\\\Program Files\\\\\\\\Microsoft Visual Studio\\\\\" /b 2>&1\")",
+      "Bash(cmd /c \"dir C:\\\\\\\\JUCE /b 2>&1\")",
+      "Bash(powershell:*)",
+      "Bash(python3:*)",
+      "Bash(py --version)",
+      "Bash(where python3:*)",
+      "Bash(where py:*)",
+      "Bash(cmd.exe:*)",
+      "Bash(where MSBuild)",
+      "Read(//c/Program Files \\(x86\\)/Microsoft Visual Studio//**)",
+      "Bash('C:/Program Files \\(x86\\)/Microsoft Visual Studio/2022/BuildTools/MSBuild/Current/Bin/MSBuild.exe' corrupt/Builds/VisualStudio2022/corrupt.sln /p:Configuration=Debug /p:Platform=x64 /m /nologo /verbosity:minimal)",
+      "Bash(cmd /c \"\\\\\"C:\\\\Program Files \\(x86\\)\\\\Microsoft Visual Studio\\\\2022\\\\BuildTools\\\\MSBuild\\\\Current\\\\Bin\\\\MSBuild.exe\\\\\" \\\\\"C:\\\\Prathamesh\\\\Codes\\\\corrupt_vst\\\\corrupt\\\\Builds\\\\VisualStudio2022\\\\corrupt.sln\\\\\" /p:Configuration=Debug /p:Platform=x64 /m /nologo /verbosity:minimal\")",
+      "Bash(cmd:*)",
+      "Read(//c/JUCE/**)",
+      "Bash(powershell.exe:*)",
+      "WebSearch",
+      "WebFetch(domain:forum.juce.com)",
+      "Read(//c/Prathamesh/Ableton/plugins/corrupt.vst3/Contents/**)",
+      "Bash(\"/c/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/MSBuild.exe\" corrupt/Builds/VisualStudio2022/corrupt.sln /p:Configuration=Debug /p:Platform=x64 /m /nologo /verbosity:minimal)",
+      "Bash(\"/c/Program Files \\(x86\\)/Microsoft Visual Studio/Installer/vswhere.exe\" -latest -requires Microsoft.Component.MSBuild -find MSBuild\\\\\\\\**\\\\\\\\Bin\\\\\\\\MSBuild.exe)",
+      "Read(//c/Program Files/**)",
+      "Read(//c/Program Files \\(x86\\)/**)",
+      "Bash(/c/Program Files \\(x86\\)/Microsoft Visual Studio/Installer/vswhere.exe:*)",
+      "Bash(\"/c/Program Files \\(x86\\)/Microsoft Visual Studio/2022/BuildTools/MSBuild/Current/Bin/MSBuild.exe\" \"C:\\\\Prathamesh\\\\Codes\\\\corrupt_vst\\\\corrupt\\\\Builds\\\\VisualStudio2022\\\\corrupt.sln\" /p:Configuration=Debug /p:Platform=x64 /nologo /verbosity:minimal /t:corrupt_VST3)",
+      "Bash(cp:*)"
+    ]
+  }
+}
