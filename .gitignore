@@ -1,0 +1,14 @@
+# Build outputs
+corrupt/Builds/VisualStudio2022/x64/
+corrupt/Builds/VisualStudio2022/*.user
+
+# IDE
+.vs/
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+
+# macOS
+.DS_Store
