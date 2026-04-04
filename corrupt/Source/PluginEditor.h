@@ -55,9 +55,16 @@ public:
             if (gate && inRange) {
                 float velFrac = velocities_[i] / 127.0f;
                 int barH = static_cast<int>(h * 0.25f * velFrac);
-                g.setColour(juce::Colour(0x404A4A4A));
+                g.setColour(gate ? juce::Colour(0x33000000) : juce::Colour(0x20E0E0E0));
                 g.fillRect(cell.getX(), cell.getBottom() - barH, cell.getWidth(), barH);
             }
+
+            // Step number
+            g.setColour(gate ? juce::Colour(0xFF0A0A0A) : juce::Colour(0xFF4A4A4A));
+            g.setFont(juce::Font(10.0f));
+            g.drawText(juce::String(i + 1),
+                       cell.withTrimmedTop(cell.getHeight() - 14),
+                       juce::Justification::centred);
 
             g.setOpacity(1.0f);
         }
@@ -150,7 +157,7 @@ private:
     std::array<juce::TextButton, 4>  octaveBtns_;
 
     // Clock + MIDI channel
-    static constexpr const char* CLOCK_NAMES[] = {"1/4","1/8","1/16","1/32","1/8T"};
+    static constexpr const char* CLOCK_NAMES[] = {"1/4","1/8","1/16","1/32","T"};
     std::array<juce::TextButton, 5> clockBtns_;
     juce::TextButton  midiChDown_{"<"};
     juce::TextButton  midiChUp_{">"};
@@ -158,11 +165,12 @@ private:
 
     // Buffer system
     std::array<juce::TextButton, 8> bufferBtns_;
-    juce::TextButton saveBtn_{"SAV"};
+    juce::TextButton saveBtn_{"SAVE"};
     juce::TextButton clearBtn_{"CLR"};
 
-    // Footer
-    juce::Label footerLabel_;
+    // Footer labels (left / center / right)
+    juce::Label footerLeft_;
+    juce::Label footerRight_;
 
     // Visual effects
     juce::Image grainTexture_;
