@@ -12,3 +12,6 @@ corrupt/Builds/VisualStudio2022/*.user
 
 # macOS
 .DS_Store
+
+# Rust
+/target/

@@ -1,0 +1,30 @@
+[package]
+name = "corrupt"
+version = "0.2.0"
+edition = "2021"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+# Dev only (GUI preview without a DAW); never shipped.
+[[bin]]
+name = "corrupt_standalone"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+standalone = ["nih_plug/standalone"]
+
+[dependencies]
+# vst3 feature OFF: vst3-sys is GPLv3; clap-wrapper provides the VST3 entry point instead.
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false }
+nih_plug_vizia = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
+# git rev, not crates.io 0.3.1: that release drops param values after VST3 setState.
+clap-wrapper = { git = "https://github.com/blepfx/clap-wrapper-rs.git", rev = "95200bb4d3f1ea243660bb19d6401b279977b096", default-features = false, features = ["vst3", "parallel"] }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
