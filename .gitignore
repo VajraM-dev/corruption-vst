@@ -1,14 +1,13 @@
-# Build outputs
-corrupt/Builds/VisualStudio2022/x64/
-corrupt/Builds/VisualStudio2022/*.user
-
-# IDE
-.vs/
-*.suo
-*.opensdf
-*.sdf
-*.VC.db
-*.VC.opendb
+# Build output
+/target/
+__pycache__/
 
 # macOS
 .DS_Store
+
+# Local tooling and internal notes
+/.claude/
+/.superpowers/
+/CLAUDE.md
+/ai_reference_docs/
+/docs/superpowers/

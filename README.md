@@ -1,100 +1,71 @@
-# CORRUPT
+![Corruption](assets/cover.png)
 
-**Dual shift-register MIDI sequencer with probabilistic corruption engine.**
+# Corruption
 
-CORRUPT is a VST3 MIDI effect plugin built with JUCE. It generates and mutates MIDI note sequences using two independent sequencers and a corruption engine. Route its output to any synth — CORRUPT doesn't make sound, it makes patterns.
+Corruption is a VST3 plugin with two independent step sequencers whose patterns mutate while they play. It generates MIDI and makes no sound of its own, so route it into any synth. DAWs list it as an instrument.
 
-## Core Concept
+## Download and installation
 
-A single **CORRUPT** knob controls how much a looping MIDI pattern mutates each cycle. At 0%, the pattern locks and repeats perfectly. At 100%, every cycle is completely rewritten. The sweet spot is in between — patterns that drift, surprise you, and can be captured the moment they sound right.
+Each release includes three archives: `Corruption-VERSION-windows-x64.zip`, `Corruption-VERSION-macos-universal.zip`, and `Corruption-VERSION-linux-x64.zip`. Each contains `Corruption.vst3`, `LICENSE.md`, and `THIRD-PARTY-NOTICES.txt`.
 
-Two sequencers (A and B) run independently with different lengths (1-8 steps), creating phasing patterns that evolve over time.
+The builds are unsigned.
 
-## Features
+- **Windows:** unzip the archive and copy `Corruption.vst3` to `%LOCALAPPDATA%\Programs\Common\VST3` (or your DAW's VST3 folder). Windows SmartScreen may warn about an unsigned app; choose More info, then Run anyway.
+- **macOS:** unzip and copy `Corruption.vst3` to `~/Library/Audio/Plug-Ins/VST3`. Because the build is not notarized, macOS may block it. Remove the quarantine flag in Terminal: `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Corruption.vst3`, then rescan plugins.
+- **Linux:** unzip and copy `Corruption.vst3` to `~/.vst3` (or `/usr/lib/vst3` system-wide). The build is x86_64.
 
-### Dual Sequencer
-- Two independent 8-step sequencers (Seq A, Seq B)
-- Per-step pitch, gate, velocity, and swing offset
-- Adjustable length (1-8) per sequencer — different lengths create phasing
-- Click steps to toggle gates on/off (Bit Flip)
-- Playhead tracking with visual feedback
+## Routing in Ableton Live
 
-### Corruption Engine
-- **Master CORRUPT knob** (0-100%) scales all mutation rates
-- **Pitch** — replaces step pitch with a new random value within scale constraints
-- **Gate** — probabilistically toggles steps on/off
-- **Velocity** — nudges velocity up/down by a random delta
-- **Swing** — shifts individual step timing relative to the grid
-- Mutations fire at the end of each sequencer cycle
+![Setup in Ableton Live](assets/setup.png)
 
-### Scale Quantization
-- **QTZ toggle** — on = scale-locked, off = chromatic
-- **11 scales**: Minor, Major, Dorian, Phrygian, Lydian, Mixolydian, Pentatonic, Blues, Harmonic Minor, Whole Tone, Chromatic
-- **12 keys**: C through B
-- **Octave range**: 1-4 octaves
+1. Load Corruption on a MIDI track.
+2. Add a second MIDI track with a synth instrument.
+3. On the synth track, set MIDI From to the Corruption track and the second dropdown to Corruption.
+4. Set Monitor to In (or leave it on Auto and arm the synth track), then press Play and turn up CORRUPT. Corruption sends notes from its two sequencers to the synth.
 
-### Clock & Timing
-- Syncs to DAW host tempo
-- Clock divisions: 1/4, 1/8, 1/16, 1/32, Triplet
-- Sample-accurate step advancement
+## Controls
 
-### Buffer System
-- 8 snapshot slots to save/recall sequencer states
-- Saves both sequencer patterns, lengths, and scale/key settings
-- SAVE / CLR / RST actions
+| Control | Function |
+| --- | --- |
+| CORRUPT (master) | How much the patterns mutate. Scales every mutation chance. |
+| PITCH, GATE, VELOCITY, TIMING | Chance that a step's pitch, gate, velocity, or timing changes per cycle, scaled by CORRUPT. |
+| LENGTH | Note length in percent of a step. |
+| SNAP, SCALE, ROOT | Pitch snapping to the chosen scale and root. |
+| RANDOM RANGE | Octaves used for newly generated notes. |
+| CLOCK | Step clock: 1/4, 1/8, 1/16, 1/32, 1/8T. |
+| STEPS | Loop length per row, 1-8 steps. |
+| MUTE | Silences a sequence. |
+| PATTERNS 1-8 | Click to select and recall a slot; Shift+click to store the current pattern and settings. |
+| SAVE | Stores the current pattern and settings in the selected slot. |
+| CLEAR | Empties the selected slot; press again to restore it. |
+| RANDOM | Generates a new random pattern. |
+| UNDO | Restores the pattern from before the last change. |
+| RESTART | Restarts both sequences on the next step. |
+| MIDI CHANNEL | Output MIDI channel, 1-16. |
 
-### State Persistence
-- Full state serialization — all settings survive DAW project save/reload
-- Includes sequencer data, knob values, buffer contents, scale/key/clock settings
+### Step gestures
 
-### Visual Design
-- Brutalist monochrome aesthetic (black/white/gray only)
-- Custom arc-ring knobs with dot indicators
-- Grain texture overlay on plugin surface
-- Step noise overlay proportional to corruption amount
-- Header glitch animation above 60% corruption
-- Staggered fade-in animation on load
-
-## Tech Stack
-
-- **Framework**: JUCE 8.0.12 (C++17)
-- **Build**: Visual Studio 2022 Build Tools, MSBuild
-- **Format**: VST3
-- **Primary test host**: Ableton Live 12
+- Click a step to toggle its gate on or off.
+- Drag vertically to change pitch.
+- Shift+drag vertically to change velocity.
+- Alt+drag left or right to change timing.
+- Alt+click clears a step's timing offset.
+- Right-click a step to lock it against corruption and randomisation.
 
 ## Building
 
-Run `build.bat` from a terminal, or open `corrupt/Builds/VisualStudio2022/corrupt.sln` in VS2022 and build (Ctrl+Shift+B).
+Requires a stable Rust toolchain. On Windows, build from Git Bash; on macOS, install both `aarch64-apple-darwin` and `x86_64-apple-darwin` targets.
 
-The VST3 output lands at:
-```
-corrupt/Builds/VisualStudio2022/x64/Debug/VST3/corrupt.vst3
-```
-
-Copy the `corrupt.vst3` folder to your DAW's VST3 plugin directory and rescan.
-
-## Usage
-
-1. Add CORRUPT to a MIDI track in your DAW
-2. Route the track's MIDI output to a synth instrument
-3. Press Play — you'll hear a randomly generated sequence
-4. Turn the **CORRUPT** knob to introduce mutations
-5. When you hear a pattern you like, slam CORRUPT to 0% to lock it
-6. Save it to a buffer slot for later recall
-7. Experiment with different scales, keys, and sequencer lengths
-
-## Project Structure
-
-```
-corrupt/Source/
-  PluginProcessor.h/.cpp       — JUCE bridge: MIDI output, host clock, APVTS, state
-  PluginEditor.h/.cpp          — UI layout, step display, 30fps timer
-  CorruptLookAndFeel.h/.cpp    — Monochrome visual styling, arc knobs
-  engine/
-    Sequencer.h/.cpp           — Pure C++ step data, playhead, randomization
-    CorruptionEngine.h/.cpp    — Probabilistic mutation with scale constraints
+```bash
+cargo test --lib
+bash bundle.sh
+bash bundle.sh --install
 ```
 
-## License
+`bundle.sh` writes the VST3 bundle and a zip archive to `target/bundled/`. `--install` copies the bundle to the standard per-user VST3 folder, or to `$VST3_DIR` if set. `python3 scripts/notices.py` regenerates `THIRD-PARTY-NOTICES.txt`.
 
-All rights reserved.
+## Licence
+
+Corruption is source-available, not open source. It is free for noncommercial use under the PolyForm Noncommercial License 1.0.0. Music made with it is yours, including commercial releases, recordings, and performances. Commercial use of the plugin or its code needs permission; ask via GitHub issues at https://github.com/VajraM-dev/corruption-vst/issues. Third-party components and their licences are listed in `THIRD-PARTY-NOTICES.txt`.
+
+Developer and owner: Prathamesh Kulkarni. Idea and design: Indrajeet Kulkarni. Label: Bonk Records.
