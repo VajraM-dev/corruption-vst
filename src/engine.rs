@@ -59,6 +59,26 @@ impl Pattern {
         self.0[seq][step].store(s.to_bits(), Relaxed);
     }
 
+    /// Changes one step without losing a write made by the other thread meanwhile.
+    pub fn update(&self, seq: usize, step: usize, f: impl Fn(&mut Step)) {
+        let _ = self.0[seq][step].fetch_update(Relaxed, Relaxed, |bits| {
+            let mut s = Step::from_bits(bits);
+            f(&mut s);
+            Some(s.to_bits())
+        });
+    }
+
+    /// Swaps in the sequences `previous` holds. Stored steps are never 0, so 0 means no history.
+    pub fn undo(&self, previous: &Pattern) {
+        let (now, old) = (self.load(), previous.load());
+        for q in (0..2).filter(|&q| old[q][0] != 0) {
+            for i in 0..STEPS {
+                self.set(q, i, Step::from_bits(old[q][i]));
+                previous.set(q, i, Step::from_bits(now[q][i]));
+            }
+        }
+    }
+
     /// Writes only if the step is still `old`, so a user edit made meanwhile wins.
     fn replace(&self, seq: usize, step: usize, old: Step, new: Step) -> bool {
         self.0[seq][step].compare_exchange(old.to_bits(), new.to_bits(), Relaxed, Relaxed).is_ok()
@@ -235,24 +255,24 @@ impl Player {
             self.voices = Default::default();
             self.origin = (b.beats * spb).ceil() / spb;
         }
-        // Song position at a sample, and whether the loop has wrapped by then.
+        // Song position at a sample, and how often the loop has wrapped by then.
         let beat_at = |sample: u32| {
             let beat = b.beats + sample as f64 * b.beats_per_sample;
             match b.loop_range {
-                Some((start, end)) if start < end && b.beats < end && beat >= end => (start + (beat - end) % (end - start), true),
-                _ => (beat, false),
+                Some((start, end)) if start < end && b.beats < end && beat >= end => (start + (beat - end) % (end - start), 1 + ((beat - end) / (end - start)) as u32),
+                _ => (beat, 0),
             }
         };
         // From the last sample: a wrap exactly at the block end must show up as a jump in the next block.
         self.expected = Some(beat_at(b.samples.saturating_sub(1)).0 + b.beats_per_sample);
-        let mut wrapped = false;
+        let mut wraps = 0;
 
         for sample in 0..b.samples {
             // The epsilon keeps rounding from placing a step one sample late.
-            let (beat, in_wrap) = beat_at(sample);
-            let jumped = (jumped && sample == 0) || (in_wrap && !wrapped);
-            if in_wrap && !wrapped {
-                wrapped = true;
+            let (beat, wrap) = beat_at(sample);
+            let jumped = (jumped && sample == 0) || wrap != wraps;
+            if wrap != wraps {
+                wraps = wrap;
                 self.silence(sample, &mut out);
                 self.voices.iter_mut().for_each(|v| v.pending = None);
                 if beat < self.origin {
@@ -274,7 +294,8 @@ impl Player {
                     None => true,
                 };
                 if new_step {
-                    if last.is_some_and(|l| step < l || step.div_euclid(len) != l.div_euclid(len)) {
+                    // A one-step loop jumps from step 0 to step 0: that is a new cycle too.
+                    if last.is_some_and(|l| step < l || (jumped && len == 1) || step.div_euclid(len) != l.div_euclid(len)) {
                         self.mutate(q, s, pattern, previous);
                     }
                     self.voices[q].last_step = Some(step);
@@ -284,11 +305,11 @@ impl Player {
                     let sounds = st.gate && !s.mute[q] && pos < at + s.note_len;
                     self.voices[q].pending = sounds.then(|| (at, s.snap(st.pitch), st.vel));
                 }
-                if self.voices[q].held.is_some_and(|h| pos >= h.0) {
+                if self.voices[q].held.is_some_and(|h| s.mute[q] || pos >= h.0) {
                     self.release(q, sample, &mut out);
                 }
             }
-            let mut due = [0, 1].map(|q| self.voices[q].pending.take_if(|p| pos >= p.0));
+            let mut due = [0, 1].map(|q| self.voices[q].pending.take_if(|p| pos >= p.0).filter(|_| !s.mute[q]));
             // Both sequences start the same note together: play it once, at the louder velocity.
             if let [Some(a), Some(b)] = &mut due {
                 if a.1 == b.1 {
@@ -487,6 +508,47 @@ mod tests {
         pl.process(&whole(14_400, 0.0), &s, false, &p, &p, |e| two.push(Note { sample: e.sample + 45_600, ..e }));
         assert_eq!(one, two);
         sounding(&one);
+    }
+
+    #[test]
+    fn loop_shorter_than_a_block_retriggers_and_mutates_every_time() {
+        let (p, mut s) = (pattern(false), settings());
+        (s.len, s.corrupt, s.vel, s.pitch) = ([1, 1], 1.0, 0.0, 1.0);
+        let before = p.load();
+        let mut notes = vec![];
+        let b = Block { loop_range: Some((0.0, 0.25)), ..block(0.0, 18_000) }; // three loops
+        Player::default().process(&b, &s, false, &p, &Pattern::default(), |e| notes.push(e));
+        assert_eq!(notes.iter().filter(|n| n.on).map(|n| n.sample).collect::<Vec<_>>(), [0, 6000, 12000]);
+        assert_ne!(p.load()[0], before[0]);
+        sounding(&notes);
+    }
+
+    #[test]
+    fn mute_stops_sounding_and_waiting_notes() {
+        let (p, mut s) = (pattern(false), settings());
+        p.update(0, 1, |st| st.swing = 100);
+        let mut pl = Player::default();
+        let mut notes = run(&mut pl, &s, &p, 0.0, 0.1, 64);
+        s.mute[0] = true;
+        notes.extend(run(&mut pl, &s, &p, 0.1, 0.12, 64));
+        assert_eq!((notes.len(), sounding(&notes)), (2, 0));
+        s.mute[0] = false;
+        run(&mut pl, &s, &p, 0.12, 0.26, 64); // step 2 is now waiting for its swing
+        s.mute[0] = true;
+        assert!(run(&mut pl, &s, &p, 0.26, 0.45, 64).is_empty());
+    }
+
+    #[test]
+    fn undo_restores_only_what_has_history() {
+        let (p, old) = (pattern(true), Pattern::default());
+        let first = p.load();
+        p.undo(&old);
+        assert_eq!(p.load(), first);
+        let s = Settings { corrupt: 1.0, ..settings() };
+        Player::default().mutate(0, &s, &p, &old);
+        assert_ne!(p.load(), first);
+        p.undo(&old);
+        assert_eq!(p.load(), first);
     }
 
     #[test]

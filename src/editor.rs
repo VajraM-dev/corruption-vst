@@ -33,6 +33,7 @@ label { color: #e6e6e6; }
 button { background-color: #141414; border-color: #333333; border-width: 1px; border-radius: 0px; child-left: 1s; child-right: 1s; child-top: 1s; child-bottom: 1s; height: 26px; width: auto; }
 button:hover { background-color: #242424; border-color: #666666; }
 button label { color: #b8b8b8; font-size: 10.4; font-weight: bold; width: auto; child-space: 0px; }
+button > .inner { min-left: 0px; min-right: 0px; }
 button.on { background-color: #e8e8e8; border-color: #ffffff; }
 button.on label { color: #0a0a0a; }
 .slot { background-color: #111111; border-color: #333333; }
@@ -128,10 +129,7 @@ impl Model for Ui {
                 self.params.pattern.randomise(&mut rng, &self.params.settings());
             }
             UiEvent::Undo => {
-                let cur = self.params.pattern.load();
-                let prev = self.shared.previous.load();
-                self.params.pattern.store(&prev);
-                self.shared.previous.store(&cur);
+                self.params.pattern.undo(&self.shared.previous);
             }
             UiEvent::Reset => self.shared.reset.store(true, Relaxed),
         });
@@ -613,33 +611,28 @@ impl View for StepCell {
                 if !d.moved {
                     return;
                 }
-                let mut st = self.params.pattern.get(self.seq, self.idx);
                 if d.velocity {
                     let dv = (d.start_y - y).round() as i32;
-                    st.vel = (d.start.vel as i32 + dv).clamp(1, 127) as u8;
-                    self.params.pattern.set(self.seq, self.idx, st);
+                    let vel = (d.start.vel as i32 + dv).clamp(1, 127) as u8;
+                    self.params.pattern.update(self.seq, self.idx, |st| st.vel = vel);
                 } else {
                     let delta = ((d.start_y - y) / 8.0).round() as i32;
                     let s = self.params.settings();
                     let scale = if s.quantize { SCALES[s.scale].1 } else { SCALES[SCALES.len() - 1].1 };
-                    st.pitch = if delta == 0 { d.start.pitch } else { shift_pitch(s.snap(d.start.pitch), delta, s.key, scale) };
-                    self.params.pattern.set(self.seq, self.idx, st);
+                    let pitch = if delta == 0 { d.start.pitch } else { shift_pitch(s.snap(d.start.pitch), delta, s.key, scale) };
+                    self.params.pattern.update(self.seq, self.idx, |st| st.pitch = pitch);
                 }
             }
             WindowEvent::MouseUp(MouseButton::Left) if self.drag.is_some() => {
                 let d = self.drag.take().unwrap();
                 cx.release();
                 if !d.moved {
-                    let mut st = self.params.pattern.get(self.seq, self.idx);
-                    st.gate = !st.gate;
-                    self.params.pattern.set(self.seq, self.idx, st);
+                    self.params.pattern.update(self.seq, self.idx, |st| st.gate = !st.gate);
                 }
                 meta.consume();
             }
             WindowEvent::MouseDown(MouseButton::Right) => {
-                let mut st = self.params.pattern.get(self.seq, self.idx);
-                st.lock = !st.lock;
-                self.params.pattern.set(self.seq, self.idx, st);
+                self.params.pattern.update(self.seq, self.idx, |st| st.lock = !st.lock);
                 meta.consume();
             }
             _ => {}
@@ -747,9 +740,10 @@ impl View for KnobDial {
                 meta.consume();
             }
             WindowEvent::MouseMove(_, y) => {
-                let Some((start_y, start_norm)) = self.drag else { return };
+                let Some((last_y, last)) = self.drag else { return };
                 let sens = if cx.modifiers().contains(Modifiers::SHIFT) { 0.001 } else { 0.005 };
-                let v = (start_norm + (start_y - y) * sens).clamp(0.0, 1.0);
+                let v = (last + (last_y - y) * sens).clamp(0.0, 1.0);
+                self.drag = Some((y, v));
                 self.param_base.set_normalized_value(cx, v);
                 cx.needs_redraw();
             }

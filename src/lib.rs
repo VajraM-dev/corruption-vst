@@ -26,7 +26,7 @@ pub struct Slot {
 
 /// Runtime state shared by the audio thread and the GUI. Not saved.
 pub struct Shared {
-    /// Each sequence as it was before its last mutation, randomise or recall; UNDO swaps it back.
+    /// Each sequence as it was before its last mutation, randomise or recall; UNDO swaps it back. All 0 = no history yet.
     pub previous: Pattern,
     /// Step now playing, -1 when stopped.
     pub playhead: [AtomicI32; 2],
@@ -185,7 +185,6 @@ impl Default for Corrupt {
     fn default() -> Self {
         let params = Arc::new(CorruptParams::default());
         let shared = Shared { previous: Pattern::default(), playhead: [AtomicI32::new(-1), AtomicI32::new(-1)], reset: AtomicBool::new(false) };
-        shared.previous.store(&params.pattern.load());
         Self { params, shared: Arc::new(shared), player: Player::default(), sample_rate: 44100.0 }
     }
 }

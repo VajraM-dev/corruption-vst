@@ -7,11 +7,12 @@ NAME="CORRUPT 2" # not CORRUPT: Windows ignores case, so installing would delete
 BUNDLE="target/bundled/$NAME.vst3"
 DEST="${VST3_DIR:-C:/Prathamesh/Ableton/plugins}"
 
-cargo build --release
+# Static C runtime: the plugin must load on PCs without the Visual C++ redistributable.
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-pc-windows-msvc
 
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/x86_64-win"
-cp target/release/corrupt.dll "$BUNDLE/Contents/x86_64-win/$NAME.vst3"
+cp target/x86_64-pc-windows-msvc/release/corrupt.dll "$BUNDLE/Contents/x86_64-win/$NAME.vst3"
 echo "Bundled: $BUNDLE"
 
 if [[ "${1:-}" == "--install" ]]; then
