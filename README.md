@@ -16,10 +16,12 @@ The builds are unsigned.
 
 ## Routing in Ableton Live
 
+![Setup in Ableton Live](assets/setup.png)
+
 1. Load Corruption on a MIDI track.
 2. Add a second MIDI track with a synth instrument.
 3. On the synth track, set MIDI From to the Corruption track and the second dropdown to Corruption.
-4. Set Monitor to In and play. Corruption sends notes from its two sequencers to the synth.
+4. Set Monitor to In (or leave it on Auto and arm the synth track), then press Play and turn up CORRUPT. Corruption sends notes from its two sequencers to the synth.
 
 ## Controls
 
