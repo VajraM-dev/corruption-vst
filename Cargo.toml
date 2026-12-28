@@ -1,6 +1,6 @@
 [package]
 name = "corruption"
-version = "0.3.1"
+version = "0.3.2"
 authors = ["Prathamesh Kulkarni"]
 edition = "2021"
 license-file = "LICENSE.md"
