@@ -2,5 +2,5 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    nih_plug::nih_export_standalone::<corrupt::Corrupt>();
+    nih_plug::nih_export_standalone::<corruption::Corrupt>();
 }

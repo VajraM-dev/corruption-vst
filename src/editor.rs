@@ -8,26 +8,27 @@ use nih_plug_vizia::widgets::param_base::ParamWidgetBase;
 use nih_plug_vizia::widgets::ParamEvent;
 use nih_plug_vizia::{create_vizia_editor, ViziaState, ViziaTheming};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 // Font sizes are multiples of 0.8 so line boxes stay on whole pixels.
 const STYLE: &str = r#"
 :root { background-color: #0a0a0a; color: #e6e6e6; font-size: 12.8; font-weight: normal; }
 label { color: #e6e6e6; }
 .divider { background-color: #242424; }
-.header { width: 1s; height: 56px; child-left: 20px; child-right: 20px; col-between: 12px; }
+.header { width: 1s; height: 52px; child-left: 14px; child-right: 14px; col-between: 12px; }
 .title { font-size: 25.6; font-weight: bold; color: #ffffff; width: auto; height: auto; top: 1s; bottom: 1s; }
-.subtitle { font-size: 11.2; color: #a8a8a8; width: 1s; height: auto; top: 1s; bottom: 1s; text-align: right; }
 .seq { width: 1s; height: 154px; child-left: 14px; child-right: 14px; child-top: 10px; child-bottom: 10px; row-between: 12px; }
 .seqrow { width: 1s; height: 61px; col-between: 8px; }
 .seqid { width: 92px; height: 26px; col-between: 4px; }
-.rowlabel { font-size: 11.2; font-weight: bold; color: #c8c8c8; width: 44px; height: 26px; child-space: 1s; text-align: left; }
+.rowlabel { font-size: 11.2; font-weight: bold; color: #c8c8c8; width: 44px; height: 26px; child-space: 1s; child-left: 0px; text-align: left; }
 .steps { height: 1s; col-between: 2px; }
 .step-slot { height: 1s; }
 .step-cell { width: 1s; height: 1s; }
 .step-note { width: 1s; height: 1s; child-space: 1s; text-align: center; font-size: 11.2; font-weight: bold; color: #d8d8d8; }
 .step-note.lit { color: #0a0a0a; }
 .step-note.gone { color: #808080; }
+.lencol { width: 84px; height: 41px; row-between: 2px; }
+.lenlabel { width: 1s; height: 13px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; text-align: center; }
 .lenctl { width: 84px; height: 26px; col-between: 4px; }
 .lenval { width: 28px; height: 26px; child-space: 1s; text-align: center; font-size: 12.0; font-weight: bold; color: #f2f2f2; }
 button { background-color: #141414; border-color: #333333; border-width: 1px; border-radius: 0px; child-left: 1s; child-right: 1s; child-top: 1s; child-bottom: 1s; height: 26px; width: auto; }
@@ -36,6 +37,7 @@ button label { color: #b8b8b8; font-size: 10.4; font-weight: bold; width: auto; 
 button > .inner { min-left: 0px; min-right: 0px; }
 button.on { background-color: #e8e8e8; border-color: #ffffff; }
 button.on label { color: #0a0a0a; }
+button.dim label { color: #5c5c5c; }
 .slot { background-color: #111111; border-color: #333333; }
 .slot label { color: #a0a0a0; font-size: 11.2; }
 .slot.filled { background-color: #383838; border-color: #c8c8c8; }
@@ -44,32 +46,33 @@ button.on label { color: #0a0a0a; }
 .slot.sel label { color: #f0f0f0; }
 .slot.filled.sel { background-color: #e8e8e8; border-color: #ffffff; border-width: 2px; }
 .slot.filled.sel label { color: #0a0a0a; }
-.corrupt { width: 1s; height: 148px; child-left: 20px; child-right: 20px; col-between: 12px; }
+.panels { width: 1s; height: 166px; child-left: 14px; child-right: 14px; child-top: 8px; child-bottom: 8px; col-between: 8px; }
+.panel { height: 1s; border-color: #383838; border-width: 1px; child-left: 12px; child-right: 12px; child-top: 8px; child-bottom: 8px; row-between: 2px; }
+.paneltitle { font-size: 11.2; font-weight: bold; color: #ffffff; height: 16px; width: auto; }
+.panelcap { font-size: 10.4; font-weight: bold; color: #a8a8a8; height: 16px; width: 1s; child-space: 1s; text-align: center; }
+.panelbody { width: 1s; height: 1s; col-between: 8px; }
 .knob-col { height: auto; row-between: 2px; }
 .knob { width: 1s; }
 .knob-value { width: 1s; height: 15px; font-size: 12.0; font-weight: bold; color: #f0f0f0; child-space: 1s; text-align: center; }
 .big-value { height: 17px; font-size: 13.6; }
 .knob-label { width: 1s; height: 13px; font-size: 10.4; color: #a8a8a8; child-space: 1s; text-align: center; }
 .big-label { height: 14px; font-size: 11.2; font-weight: bold; color: #c8c8c8; }
-.octcol { width: 60px; height: auto; row-between: 4px; }
-.octlabel { width: 1s; height: 13px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; text-align: center; }
 .controls { width: 1s; height: 60px; child-left: 14px; child-right: 14px; child-top: 8px; child-bottom: 8px; col-between: 16px; }
 .group { height: 44px; row-between: 2px; }
-.grouplabel { width: 1s; height: 13px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; text-align: left; }
+.grouplabel { width: auto; height: 13px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; text-align: left; }
 .segrow { height: 26px; col-between: 2px; }
 .buffers { width: 1s; height: 46px; child-left: 14px; child-right: 14px; child-top: 10px; child-bottom: 10px; col-between: 4px; }
-.buflabel { width: 52px; height: 26px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; text-align: left; }
-.footer { width: 1s; height: 61px; child-left: 14px; child-right: 14px; child-top: 8px; child-bottom: 8px; row-between: 2px; }
-.hint { width: 1s; height: 14px; font-size: 11.2; color: #a0a0a0; child-space: 1s; text-align: center; }
-.footrow { width: 1s; height: 26px; col-between: 8px; }
-.version { width: 1s; height: 26px; font-size: 11.2; color: #c0c0c0; child-space: 1s; text-align: right; }
+.buflabel { width: 62px; height: 26px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; child-left: 0px; text-align: left; }
+.footer { width: 1s; height: 36px; child-left: 14px; child-right: 14px; child-top: 8px; child-bottom: 8px; row-between: 4px; }
+.status { width: 1s; height: 18px; font-size: 12.0; color: #e0e0e0; }
+.version { width: auto; height: 26px; font-size: 11.2; color: #a8a8a8; child-top: 1s; child-bottom: 1s; }
 .midi { height: 26px; col-between: 4px; }
 .midilabel { width: auto; height: 26px; font-size: 10.4; font-weight: bold; color: #a8a8a8; child-space: 1s; text-align: center; }
 .midival { width: 28px; height: 26px; font-size: 12.0; font-weight: bold; color: #f2f2f2; child-space: 1s; text-align: center; }
 "#;
 
 pub fn default_state() -> Arc<ViziaState> {
-    ViziaState::new(|| (820, 530))
+    ViziaState::new(|| (820, 521))
 }
 
 #[derive(Lens)]
@@ -77,10 +80,22 @@ struct Ui {
     params: Arc<CorruptParams>,
     shared: Arc<Shared>,
     active_slot: usize,
+    /// Bottom line: help for the control under the mouse, or the result of the last action.
+    status: String,
+    /// Step under the mouse; its values replace the status.
+    hover: Option<(usize, usize)>,
+    /// Slot contents removed by CLEAR; pressing it again brings them back.
+    cleared: Option<(usize, Slot)>,
 }
 
+const WELCOME: &str = "Turn up CORRUPT and the pattern rewrites itself. Back to 0% freezes it.";
+
 enum UiEvent {
+    Hint(&'static str),
+    HoverStep(usize, usize),
+    LeaveStep,
     SelectSlot(usize),
+    StoreSlot(usize),
     Save,
     Clear,
     Random,
@@ -95,43 +110,115 @@ fn set_param<T: Param>(cx: &mut EventContext, p: &T, v: T::Plain) {
     cx.emit(ParamEvent::EndSetParameter(p).upcast());
 }
 
+impl Ui {
+    /// Blocks mutation while the whole pattern is read or swapped.
+    fn bulk(&self) -> MutexGuard<'_, Option<(Slot, u8)>> {
+        self.shared.bulk.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn say(&mut self, text: String) {
+        self.status = text;
+        self.hover = None;
+    }
+
+    fn store(&mut self, i: usize) {
+        let snapshot = {
+            let _bulk = self.bulk();
+            self.params.snapshot()
+        };
+        self.params.slots.lock().unwrap()[i] = Some(snapshot);
+        self.active_slot = i;
+        self.say(format!("Pattern saved to {}.", i + 1));
+    }
+
+    fn status_text(&self) -> String {
+        let Some((seq, idx)) = self.hover else { return self.status.clone() };
+        let st = self.params.pattern.get(seq, idx);
+        format!(
+            "Seq {} step {}: {}, velocity {}, {}% late{}{}   |   click on/off, drag pitch, Shift+drag velocity, Alt+drag timing, right-click lock",
+            ["A", "B"][seq],
+            idx + 1,
+            note_name(&self.params, seq, idx),
+            st.vel,
+            (st.swing as f32 / 2.56).round(),
+            if st.gate { "" } else { ", off" },
+            if st.lock { ", locked" } else { "" },
+        )
+    }
+}
+
 impl Model for Ui {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|e, _| match e {
+            UiEvent::Hint(text) => self.say(text.to_string()),
+            UiEvent::HoverStep(seq, idx) => self.hover = Some((*seq, *idx)),
+            UiEvent::LeaveStep => self.hover = None,
             UiEvent::SelectSlot(i) => {
                 self.active_slot = *i;
                 // Copy out and drop the lock before touching parameters or emitting events.
                 let slot: Option<Slot> = { self.params.slots.lock().unwrap()[*i] };
-                if let Some(s) = slot {
+                let Some(s) = slot else {
+                    self.say(format!("Slot {} is empty. SAVE stores the current pattern here.", i + 1));
+                    return;
+                };
+                {
+                    let mut bulk = self.bulk();
                     self.shared.previous.store(&self.params.pattern.load());
                     self.params.pattern.store(&s.pattern);
-                    let p = &self.params;
-                    set_param(cx, &p.len_a, s.len[0]);
-                    set_param(cx, &p.len_b, s.len[1]);
-                    set_param(cx, &p.scale, s.scale);
-                    set_param(cx, &p.key, s.key);
-                    set_param(cx, &p.octaves, s.octaves);
-                    set_param(cx, &p.quantize, s.quantize);
-                    set_param(cx, &p.clock, s.clock);
-                    set_param(cx, &p.note_len, s.note_len);
+                    *bulk = Some((s, 3));
+                }
+                let p = &self.params;
+                set_param(cx, &p.len_a, s.len[0]);
+                set_param(cx, &p.len_b, s.len[1]);
+                set_param(cx, &p.scale, s.scale);
+                set_param(cx, &p.key, s.key);
+                set_param(cx, &p.octaves, s.octaves);
+                set_param(cx, &p.quantize, s.quantize);
+                set_param(cx, &p.clock, s.clock);
+                set_param(cx, &p.note_len, s.note_len);
+                self.say(format!("Pattern {} recalled. UNDO brings back the steps you had.", i + 1));
+            }
+            UiEvent::StoreSlot(i) => self.store(*i),
+            UiEvent::Save => self.store(self.active_slot),
+            UiEvent::Clear => {
+                let i = self.active_slot;
+                let old = self.params.slots.lock().unwrap()[i].take();
+                match (old, self.cleared) {
+                    (Some(slot), _) => {
+                        self.cleared = Some((i, slot));
+                        self.say(format!("Slot {} cleared. Press CLEAR again to restore it.", i + 1));
+                    }
+                    (None, Some((j, slot))) if i == j => {
+                        self.params.slots.lock().unwrap()[i] = Some(slot);
+                        self.cleared = None;
+                        self.say(format!("Slot {} restored.", i + 1));
+                    }
+                    _ => self.say(format!("Slot {} is already empty.", i + 1)),
                 }
             }
-            UiEvent::Save => {
-                let snapshot = self.params.snapshot();
-                self.params.slots.lock().unwrap()[self.active_slot] = Some(snapshot);
-            }
-            UiEvent::Clear => {
-                self.params.slots.lock().unwrap()[self.active_slot] = None;
-            }
             UiEvent::Random => {
-                self.shared.previous.store(&self.params.pattern.load());
-                let mut rng = Rng::default();
-                self.params.pattern.randomise(&mut rng, &self.params.settings());
+                {
+                    let _bulk = self.bulk();
+                    let old = self.params.pattern.load();
+                    self.params.pattern.randomise(&mut Rng::default(), &self.params.settings());
+                    if self.params.pattern.load() != old {
+                        self.shared.previous.store(&old);
+                    }
+                }
+                self.say("New random pattern. Locked steps stayed.".to_string());
             }
             UiEvent::Undo => {
-                self.params.pattern.undo(&self.shared.previous);
+                let done = {
+                    let _bulk = self.bulk();
+                    self.params.pattern.undo(&self.shared.previous);
+                    self.shared.previous.has_steps()
+                };
+                self.say(if done { "Last change undone. UNDO again to redo it." } else { "Nothing to undo yet." }.to_string());
             }
-            UiEvent::Reset => self.shared.reset.store(true, Relaxed),
+            UiEvent::Reset => {
+                self.shared.reset.store(true, Relaxed);
+                self.say("Both sequences restart on the next step, or when playback starts.".to_string());
+            }
         });
     }
 }
@@ -143,14 +230,14 @@ pub fn create(params: Arc<CorruptParams>, shared: Arc<Shared>) -> Option<Box<dyn
         assets::register_noto_sans_bold(cx);
         let _ = cx.add_stylesheet(STYLE);
 
-        Ui { params: params.clone(), shared: shared.clone(), active_slot: 0 }.build(cx);
+        Ui { params: params.clone(), shared: shared.clone(), active_slot: 0, status: WELCOME.to_string(), hover: None, cleared: None }.build(cx);
 
         VStack::new(cx, |cx| {
             header(cx);
             divider(cx);
             sequencer(cx);
             divider(cx);
-            corruption(cx);
+            panels(cx);
             divider(cx);
             controls(cx);
             divider(cx);
@@ -163,14 +250,31 @@ pub fn create(params: Arc<CorruptParams>, shared: Arc<Shared>) -> Option<Box<dyn
     })
 }
 
+/// Shows help for a control on the bottom line.
+fn hint(text: &'static str) -> impl Fn(&mut EventContext) + Send + Sync + 'static {
+    move |cx| cx.emit(UiEvent::Hint(text))
+}
+
 fn divider(cx: &mut Context) {
     Element::new(cx).class("divider").width(Stretch(1.0)).height(Pixels(1.0));
 }
 
 fn header(cx: &mut Context) {
     HStack::new(cx, |cx| {
-        Label::new(cx, "CORRUPT").class("title");
-        Label::new(cx, "SHIFT REGISTER MIDI SEQ").class("subtitle");
+        Label::new(cx, "CORRUPTION").class("title");
+        Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+        Label::new(cx, concat!("v", env!("CARGO_PKG_VERSION"))).class("version").top(Stretch(1.0)).bottom(Stretch(1.0));
+        HStack::new(cx, |cx| {
+            Label::new(cx, "MIDI CH").class("midilabel");
+            midi_button(cx, -1);
+            Label::new(cx, Ui::params.map(|p| p.channel.value().to_string())).class("midival");
+            midi_button(cx, 1);
+        })
+        .class("midi")
+        .width(Auto)
+        .top(Stretch(1.0))
+        .bottom(Stretch(1.0))
+        .on_over(hint("MIDI channel the notes are sent on."));
     })
     .class("header");
 }
@@ -213,7 +317,8 @@ fn mute_button(cx: &mut Context, get: fn(&CorruptParams) -> &BoolParam) {
     .class("btn")
     .width(Pixels(44.0))
     .height(Pixels(26.0))
-    .toggle_class("on", Ui::params.map(move |p| get(p).value()));
+    .toggle_class("on", Ui::params.map(move |p| get(p).value()))
+    .on_over(hint("Silences this sequence. It keeps its place and keeps mutating."));
 }
 
 fn step_row(cx: &mut Context, seq: usize) {
@@ -239,7 +344,9 @@ fn step_row(cx: &mut Context, seq: usize) {
         .height(Stretch(1.0))
         .col_between(Pixels(2.0));
 
-        HStack::new(cx, |cx| {
+        VStack::new(cx, |cx| {
+            Label::new(cx, "STEPS").class("lenlabel");
+            HStack::new(cx, |cx| {
             len_button(cx, get, seq, -1);
             Label::new(
                 cx,
@@ -247,11 +354,14 @@ fn step_row(cx: &mut Context, seq: usize) {
             )
             .class("lenval");
             len_button(cx, get, seq, 1);
+            })
+            .class("lenctl")
+            .height(Pixels(26.0));
         })
-        .class("lenctl")
-        .height(Pixels(26.0))
+        .class("lencol")
         .top(Stretch(1.0))
-        .bottom(Stretch(1.0));
+        .bottom(Stretch(1.0))
+        .on_over(hint("How many steps play before this sequence repeats. Different lengths for A and B drift apart."));
     })
     .class("seqrow")
     .width(Stretch(1.0))
@@ -304,46 +414,68 @@ fn step_slot(cx: &mut Context, seq: usize, idx: usize) {
     .height(Stretch(1.0));
 }
 
-fn corruption(cx: &mut Context) {
+fn panels(cx: &mut Context) {
     HStack::new(cx, |cx| {
-        HStack::new(cx, |cx| {
-            knob(cx, |p| &p.corrupt, "CORRUPT", 90.0, 118.0, true);
+        VStack::new(cx, |cx| {
+            HStack::new(cx, |cx| {
+                Label::new(cx, "MUTATION").class("paneltitle").width(Pixels(118.0));
+                Label::new(cx, "CHANCE TO CHANGE, EACH CYCLE").class("panelcap");
+            })
+            .height(Pixels(16.0))
+            .col_between(Pixels(8.0));
+            HStack::new(cx, |cx| {
+                knob(cx, |p| &p.corrupt, "CORRUPT", 78.0, 118.0, true, "Master amount: scales the four chances on the right. 0% freezes the pattern.");
+                let chances: [(fn(&CorruptParams) -> &FloatParam, &'static str, &'static str); 4] = [
+                    (|p| &p.pitch, "PITCH", "Chance that a step gets a new random note each cycle, scaled by CORRUPT."),
+                    (|p| &p.gate, "GATE", "Chance that a step switches on or off each cycle, scaled by CORRUPT."),
+                    (|p| &p.vel, "VELOCITY", "Chance that a step gets up to 20 louder or softer each cycle, scaled by CORRUPT."),
+                    (|p| &p.swing, "TIMING", "Chance that a step moves earlier or later (never before the beat) each cycle, scaled by CORRUPT."),
+                ];
+                for (get, name, help) in chances {
+                    Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+                    knob(cx, get, name, 62.0, 90.0, false, help);
+                }
+                Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+            })
+            .class("panelbody")
+            .col_between(Pixels(0.0));
         })
-        .width(Pixels(118.0))
-        .height(Auto)
-        .top(Stretch(1.0))
-        .bottom(Stretch(1.0));
-
-        HStack::new(cx, |cx| {
-            knob(cx, |p| &p.pitch, "PITCH", 62.0, 90.0, false);
-            knob(cx, |p| &p.gate, "GATE", 62.0, 90.0, false);
-            knob(cx, |p| &p.vel, "VEL", 62.0, 90.0, false);
-            knob(cx, |p| &p.swing, "SWING", 62.0, 90.0, false);
-            knob(cx, |p| &p.note_len, "NOTE LEN", 62.0, 90.0, false);
-        })
-        .class("subknobs")
-        .width(Pixels(482.0))
-        .height(Auto)
-        .col_between(Pixels(8.0))
-        .top(Stretch(1.0))
-        .bottom(Stretch(1.0));
-
-        Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+        .class("panel")
+        .width(Stretch(1.0));
 
         VStack::new(cx, |cx| {
-            Label::new(cx, "OCT").class("octlabel");
-            for (i, name) in ["1", "2", "3", "4"].iter().enumerate() {
-                int_choice_button(cx, |p| &p.octaves, (i + 1) as i32, name, 60.0);
-            }
+            Label::new(cx, "NOTES").class("paneltitle");
+            HStack::new(cx, |cx| {
+                knob(cx, |p| &p.note_len, "LENGTH", 62.0, 90.0, false, "Note length as a share of one step.");
+                VStack::new(cx, |cx| {
+                    Label::new(cx, "RANDOM RANGE").class("panelcap");
+                    HStack::new(cx, |cx| {
+                        for (i, name) in ["1", "2", "3", "4"].iter().enumerate() {
+                            int_choice_button(cx, |p| &p.octaves, (i + 1) as i32, name, 28.0, "Octaves that new random notes are picked from. Notes already in the pattern stay.");
+                        }
+                    })
+                    .class("segrow")
+                    .width(Pixels(118.0))
+                    .left(Stretch(1.0))
+                    .right(Stretch(1.0))
+                    .col_between(Pixels(2.0));
+                    Label::new(cx, "OCTAVES").class("panelcap");
+                })
+                .width(Stretch(1.0))
+                .height(Auto)
+                .row_between(Pixels(2.0))
+                .top(Stretch(1.0))
+                .bottom(Stretch(1.0));
+            })
+            .class("panelbody");
         })
-        .class("octcol")
-        .top(Stretch(1.0))
-        .bottom(Stretch(1.0));
+        .class("panel")
+        .width(Pixels(260.0));
     })
-    .class("corrupt");
+    .class("panels");
 }
 
-fn knob(cx: &mut Context, get: fn(&CorruptParams) -> &FloatParam, name: &str, dial: f32, col_w: f32, big: bool) {
+fn knob(cx: &mut Context, get: fn(&CorruptParams) -> &FloatParam, name: &str, dial: f32, col_w: f32, big: bool, help: &'static str) {
     let base = ParamWidgetBase::new(cx, Ui::params, move |p| get(p));
     let value = ParamWidgetBase::make_lens(Ui::params, move |p| get(p), |param: &FloatParam| param.unmodulated_normalized_value());
     let text = ParamWidgetBase::make_lens(Ui::params, move |p| get(p), |param: &FloatParam| {
@@ -360,7 +492,10 @@ fn knob(cx: &mut Context, get: fn(&CorruptParams) -> &FloatParam, name: &str, di
         Label::new(cx, name).class("knob-label").class(if big { "big-label" } else { "kl" });
     })
     .class("knob-col")
-    .width(Pixels(col_w));
+    .width(Pixels(col_w))
+    .top(Stretch(1.0))
+    .bottom(Stretch(1.0))
+    .on_over(hint(help));
 }
 
 fn controls(cx: &mut Context) {
@@ -368,9 +503,9 @@ fn controls(cx: &mut Context) {
         VStack::new(cx, |cx| {
             Label::new(cx, "SCALE").class("grouplabel");
             HStack::new(cx, |cx| {
-                qtz_button(cx);
+                snap_button(cx);
                 for (i, (name, _)) in SCALES.iter().enumerate() {
-                    int_choice_button(cx, |p| &p.scale, i as i32, name, 26.0);
+                    int_choice_button(cx, |p| &p.scale, i as i32, name, 26.0, SCALE_HELP[i]);
                 }
             })
             .class("segrow")
@@ -380,10 +515,10 @@ fn controls(cx: &mut Context) {
         .width(Pixels(342.0));
 
         VStack::new(cx, |cx| {
-            Label::new(cx, "KEY").class("grouplabel");
+            Label::new(cx, "ROOT").class("grouplabel");
             HStack::new(cx, |cx| {
                 for (i, name) in KEYS.iter().enumerate() {
-                    int_choice_button(cx, |p| &p.key, i as i32, name, 20.0);
+                    int_choice_button(cx, |p| &p.key, i as i32, name, 20.0, "Root note of the scale.");
                 }
             })
             .class("segrow")
@@ -396,7 +531,7 @@ fn controls(cx: &mut Context) {
             Label::new(cx, "CLOCK").class("grouplabel");
             HStack::new(cx, |cx| {
                 for (i, (name, _)) in CLOCKS.iter().enumerate() {
-                    int_choice_button(cx, |p| &p.clock, i as i32, name, 28.0);
+                    int_choice_button(cx, |p| &p.clock, i as i32, name, 28.0, "Length of one step. 1/8T is an eighth-note triplet.");
                 }
             })
             .class("segrow")
@@ -408,7 +543,11 @@ fn controls(cx: &mut Context) {
     .class("controls");
 }
 
-fn qtz_button(cx: &mut Context) {
+const SCALE_HELP: [&str; SCALES.len()] = [
+    "Natural minor", "Major", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Major pentatonic", "Blues", "Harmonic minor", "Whole tone", "Chromatic: every note",
+];
+
+fn snap_button(cx: &mut Context) {
     Button::new(
         cx,
         |cx| {
@@ -417,15 +556,16 @@ fn qtz_button(cx: &mut Context) {
             let v = !p.value();
             set_param(cx, p, v);
         },
-        |cx| Label::new(cx, "QTZ"),
+        |cx| Label::new(cx, "SNAP"),
     )
     .class("btn")
     .width(Pixels(34.0))
     .height(Pixels(26.0))
-    .toggle_class("on", Ui::params.map(|p| p.quantize.value()));
+    .toggle_class("on", Ui::params.map(|p| p.quantize.value()))
+    .on_over(hint("Moves every note to the nearest note of the scale as it plays. The stored pattern is not changed."));
 }
 
-fn int_choice_button(cx: &mut Context, get: fn(&CorruptParams) -> &IntParam, value: i32, label: &str, width: f32) {
+fn int_choice_button(cx: &mut Context, get: fn(&CorruptParams) -> &IntParam, value: i32, label: &str, width: f32, help: &'static str) {
     Button::new(
         cx,
         move |cx| {
@@ -440,66 +580,50 @@ fn int_choice_button(cx: &mut Context, get: fn(&CorruptParams) -> &IntParam, val
     .class("btn")
     .width(Pixels(width))
     .height(Pixels(26.0))
-    .toggle_class("on", Ui::params.map(move |p| get(p).value() == value));
+    .toggle_class("on", Ui::params.map(move |p| get(p).value() == value))
+    .on_over(hint(help));
 }
 
 fn buffers(cx: &mut Context) {
     HStack::new(cx, |cx| {
-        Label::new(cx, "BUFFER").class("buflabel");
+        Label::new(cx, "PATTERNS").class("buflabel");
         for i in 0..SLOTS {
             let label = ["1", "2", "3", "4", "5", "6", "7", "8"][i];
-            Button::new(cx, move |cx| cx.emit(UiEvent::SelectSlot(i)), move |cx| Label::new(cx, label))
+            let press = move |cx: &mut EventContext| {
+                let store = cx.modifiers().contains(Modifiers::SHIFT);
+                cx.emit(if store { UiEvent::StoreSlot(i) } else { UiEvent::SelectSlot(i) });
+            };
+            Button::new(cx, press, move |cx| Label::new(cx, label))
                 .class("slot")
-                .width(Pixels(44.0))
+                .width(Pixels(38.0))
                 .height(Pixels(26.0))
                 .toggle_class("filled", Ui::params.map(move |p| p.slots.lock().unwrap()[i].is_some()))
-                .toggle_class("sel", Ui::active_slot.map(move |a| *a == i));
+                .toggle_class("sel", Ui::active_slot.map(move |a| *a == i))
+                .on_over(hint("Click recalls this slot. Shift+click saves the current pattern into it."));
         }
-        Button::new(cx, |cx| cx.emit(UiEvent::Save), |cx| Label::new(cx, "SAVE"))
-            .class("btn")
-            .width(Pixels(44.0))
-            .height(Pixels(26.0));
-        Button::new(cx, |cx| cx.emit(UiEvent::Clear), |cx| Label::new(cx, "CLR"))
-            .class("btn")
-            .width(Pixels(36.0))
-            .height(Pixels(26.0));
+        action(cx, "SAVE", 44.0, || UiEvent::Save, "Saves steps, lengths, scale, root, range, clock and note length to the selected slot.");
+        action(cx, "CLEAR", 48.0, || UiEvent::Clear, "Empties the selected slot. Press again to restore it.");
         Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
-        Button::new(cx, |cx| cx.emit(UiEvent::Random), |cx| Label::new(cx, "RANDOM"))
-            .class("btn")
-            .width(Pixels(58.0))
-            .height(Pixels(26.0));
-        Button::new(cx, |cx| cx.emit(UiEvent::Undo), |cx| Label::new(cx, "UNDO"))
-            .class("btn")
-            .width(Pixels(46.0))
-            .height(Pixels(26.0));
-        Button::new(cx, |cx| cx.emit(UiEvent::Reset), |cx| Label::new(cx, "RST"))
-            .class("btn")
-            .width(Pixels(34.0))
-            .height(Pixels(26.0));
+        action(cx, "RANDOM", 58.0, || UiEvent::Random, "Rolls a new pattern. Locked steps stay.");
+        action(cx, "UNDO", 46.0, || UiEvent::Undo, "Brings back the steps from before the last mutation, RANDOM or recall.")
+            .toggle_class("dim", Ui::shared.map(|s| !s.previous.has_steps()));
+        action(cx, "RESTART", 62.0, || UiEvent::Reset, "Starts both sequences again from step 1.")
+            .toggle_class("on", Ui::shared.map(|s| s.reset.load(Relaxed)));
     })
     .class("buffers");
 }
 
+fn action<'a>(cx: &'a mut Context, name: &'static str, width: f32, event: fn() -> UiEvent, help: &'static str) -> Handle<'a, Button> {
+    Button::new(cx, move |cx| cx.emit(event()), move |cx| Label::new(cx, name))
+        .class("btn")
+        .width(Pixels(width))
+        .height(Pixels(26.0))
+        .on_over(hint(help))
+}
+
 fn footer(cx: &mut Context) {
     VStack::new(cx, |cx| {
-        Label::new(
-            cx,
-            "Click step = gate | drag = pitch | Shift+drag = velocity | right-click = lock | knob drag/wheel, double-click = default",
-        )
-        .class("hint");
-
-        HStack::new(cx, |cx| {
-            Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
-            HStack::new(cx, |cx| {
-                Label::new(cx, "MIDI CH").class("midilabel");
-                midi_button(cx, -1);
-                Label::new(cx, Ui::params.map(|p| p.channel.value().to_string())).class("midival");
-                midi_button(cx, 1);
-            })
-            .class("midi");
-            Label::new(cx, concat!("v", env!("CARGO_PKG_VERSION"))).class("version");
-        })
-        .class("footrow");
+        Label::new(cx, Ui::root.map(Ui::status_text)).class("status");
     })
     .class("footer");
 }
@@ -573,7 +697,14 @@ struct CellDrag {
     start_y: f32,
     start: Step,
     moved: bool,
-    velocity: bool,
+    edit: Edit,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Edit {
+    Pitch,
+    Velocity,
+    Timing,
 }
 
 struct StepCell {
@@ -598,11 +729,19 @@ impl View for StepCell {
                     start_y: cx.mouse().cursory,
                     start: cur,
                     moved: false,
-                    velocity: cx.modifiers().contains(Modifiers::SHIFT),
+                    edit: if cx.modifiers().contains(Modifiers::SHIFT) {
+                        Edit::Velocity
+                    } else if cx.modifiers().contains(Modifiers::ALT) {
+                        Edit::Timing
+                    } else {
+                        Edit::Pitch
+                    },
                 });
                 cx.capture();
                 meta.consume();
             }
+            WindowEvent::MouseEnter => cx.emit(UiEvent::HoverStep(self.seq, self.idx)),
+            WindowEvent::MouseLeave if self.drag.is_none() => cx.emit(UiEvent::LeaveStep),
             WindowEvent::MouseMove(x, y) => {
                 let Some(d) = self.drag.as_mut() else { return };
                 if !d.moved && ((x - d.start_x).abs() > 4.0 || (y - d.start_y).abs() > 4.0) {
@@ -611,7 +750,10 @@ impl View for StepCell {
                 if !d.moved {
                     return;
                 }
-                if d.velocity {
+                if d.edit == Edit::Timing {
+                    let late = (d.start.swing as i32 + (x - d.start_x).round() as i32).clamp(0, 127) as u8;
+                    self.params.pattern.update(self.seq, self.idx, |st| st.swing = late);
+                } else if d.edit == Edit::Velocity {
                     let dv = (d.start_y - y).round() as i32;
                     let vel = (d.start.vel as i32 + dv).clamp(1, 127) as u8;
                     self.params.pattern.update(self.seq, self.idx, |st| st.vel = vel);
@@ -627,7 +769,10 @@ impl View for StepCell {
                 let d = self.drag.take().unwrap();
                 cx.release();
                 if !d.moved {
-                    self.params.pattern.update(self.seq, self.idx, |st| st.gate = !st.gate);
+                    self.params.pattern.update(self.seq, self.idx, |st| match d.edit {
+                        Edit::Timing => st.swing = 0,
+                        _ => st.gate = !st.gate,
+                    });
                 }
                 meta.consume();
             }
@@ -685,11 +830,19 @@ impl View for StepCell {
             canvas.stroke_path(&border, &paint);
         }
 
-        // Lock mark: filled square in the top-left corner.
+        // Timing mark: a line as far into the cell as the note is late.
+        if st.swing > 0 {
+            let mut mark = vg::Path::new();
+            mark.rect((b.x + b.w * st.swing as f32 / 256.0).round(), b.y + 4.0, 2.0, 12.0);
+            let c = if st.gate { vg::Color::rgb(0x50, 0x50, 0x50) } else { vg::Color::rgb(0xa0, 0xa0, 0xa0) };
+            canvas.fill_path(&mark, &vg::Paint::color(c));
+        }
+
+        // Lock mark: filled square in the top-right corner.
         if st.lock {
             let s = 8.0;
             let mut mark = vg::Path::new();
-            mark.rect(b.x + 4.0, b.y + 4.0, s, s);
+            mark.rect(b.x + b.w - s - 4.0, b.y + 4.0, s, s);
             let c = if st.gate { vg::Color::rgb(0x0a, 0x0a, 0x0a) } else { vg::Color::rgb(0xf0, 0xf0, 0xf0) };
             canvas.fill_path(&mark, &vg::Paint::color(c));
         }
@@ -753,7 +906,7 @@ impl View for KnobDial {
                 cx.release();
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, y) => {
+            WindowEvent::MouseScroll(_, y) if self.drag.is_none() => {
                 self.scrolled += y;
                 let step = if cx.modifiers().contains(Modifiers::SHIFT) { 0.01 } else { 0.05 };
                 if self.scrolled.abs() >= 1.0 {

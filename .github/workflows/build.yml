@@ -1,0 +1,93 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - rust-port
+      - dev
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          - name: linux-x64
+            os: ubuntu-22.04
+          # Intel runner because GitHub's Apple Silicon queue drops jobs; it ends after August 2027, then switch to macos-latest.
+          - name: macos-universal
+            os: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          # macOS builds a universal binary.
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libgl-dev libjack-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev \
+            libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev zip
+
+      - name: Run tests
+        run: cargo test --lib
+
+      - name: Bundle
+        shell: bash
+        run: bash bundle.sh
+
+      - name: Download pluginval (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive -Path pluginval.zip -DestinationPath pluginval
+
+      - name: Validate plugin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\pluginval\pluginval.exe --strictness-level 5 --validate-in-process "target\bundled\Corruption.vst3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Download and validate plugin (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_macOS.zip"
+          unzip -q pluginval.zip -d pluginval
+          chmod +x pluginval/pluginval.app/Contents/MacOS/pluginval
+          pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process "target/bundled/Corruption.vst3"
+
+      - name: Download and validate plugin (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_Linux.zip"
+          unzip -q pluginval.zip -d pluginval
+          chmod +x pluginval/pluginval
+          xvfb-run -a pluginval/pluginval --strictness-level 5 --validate-in-process "target/bundled/Corruption.vst3"
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Corruption-${{ matrix.name }}
+          path: target/bundled/Corruption-*.zip
+          if-no-files-found: error

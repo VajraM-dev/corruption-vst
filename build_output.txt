@@ -1,6 +1,0 @@
-
-EXEC : warning : Toolchain configuration issue! You are using a 32-bit toolchain to compile a 64-bit target on a 64-bit system. This may cause problems with the build system. To resolve this, use the x64 version of MSBuild. You can invoke it directly at: "<VisualStudioPathHere>/MSBuild/Current/Bin/amd64/MSBuild.exe" Or, use the "x64 Native Tools Command Prompt" script. [C:\Prathamesh\Codes\corrupt_vst\corrupt\Builds\VisualStudio2022\corrupt_VST3.vcxproj]
-  corrupt_VST3.vcxproj -> C:\Prathamesh\Codes\corrupt_vst\corrupt\Builds\VisualStudio2022\x64\Debug\VST3\corrupt.dll
-          1 file(s) copied.
-  : Info: VST3 manifest generation is disabled for corrupt because a AMD64 manifest helper cannot run on a host system processor detected to be x86.
-EXIT_CODE=0 

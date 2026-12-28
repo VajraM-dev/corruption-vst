@@ -1,8 +1,9 @@
 [package]
-name = "corrupt"
-version = "0.2.0"
+name = "corruption"
+version = "0.3.0"
+authors = ["Prathamesh Kulkarni"]
 edition = "2021"
-license = "LicenseRef-Proprietary"
+license-file = "LICENSE.md"
 publish = false
 
 [lib]
@@ -10,7 +11,7 @@ crate-type = ["cdylib", "lib"]
 
 # Dev only (GUI preview without a DAW); never shipped.
 [[bin]]
-name = "corrupt_standalone"
+name = "corruption_standalone"
 path = "src/main.rs"
 required-features = ["standalone"]
 

@@ -968,8 +968,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "corrupt"
-version = "0.2.0"
+name = "corruption"
+version = "0.3.0"
 dependencies = [
  "clap-wrapper",
  "nih_plug",
