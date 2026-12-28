@@ -19,6 +19,9 @@ pub struct Slot {
     pub scale: i32,
     pub key: i32,
     pub octaves: i32,
+    pub quantize: bool,
+    pub clock: i32,
+    pub note_len: f32,
 }
 
 /// Runtime state shared by the audio thread and the GUI. Not saved.
@@ -71,6 +74,10 @@ pub struct CorruptParams {
     pub len_a: IntParam,
     #[id = "lenb"]
     pub len_b: IntParam,
+    #[id = "mutea"]
+    pub mute_a: BoolParam,
+    #[id = "muteb"]
+    pub mute_b: BoolParam,
     #[id = "scale"]
     pub scale: IntParam,
     #[id = "key"]
@@ -118,6 +125,8 @@ impl Default for CorruptParams {
             note_len: percent("Note Length", 0.8, 0.05),
             len_a: int("Length A", STEPS as i32, 1, STEPS as i32),
             len_b: int("Length B", 5, 1, STEPS as i32),
+            mute_a: BoolParam::new("Mute A", false),
+            mute_b: BoolParam::new("Mute B", false),
             scale: choice("Scale", 0, SCALES.iter().map(|s| s.0).collect()),
             key: choice("Key", 0, KEYS.to_vec()),
             octaves: int("Octaves", 2, 1, 4),
@@ -134,6 +143,7 @@ impl CorruptParams {
     pub fn settings(&self) -> Settings {
         Settings {
             len: [self.len_a.value() as usize, self.len_b.value() as usize],
+            mute: [self.mute_a.value(), self.mute_b.value()],
             scale: self.scale.value() as usize,
             key: self.key.value() as u8,
             octaves: self.octaves.value() as u8,
@@ -157,6 +167,9 @@ impl CorruptParams {
             scale: self.scale.value(),
             key: self.key.value(),
             octaves: self.octaves.value(),
+            quantize: self.quantize.value(),
+            clock: self.clock.value(),
+            note_len: self.note_len.value(),
         }
     }
 }
@@ -206,6 +219,11 @@ impl Plugin for Corrupt {
         true
     }
 
+    fn reset(&mut self) {
+        self.player.reset();
+        self.shared.playhead.iter().for_each(|p| p.store(-1, Relaxed));
+    }
+
     fn process(&mut self, buffer: &mut Buffer, _: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         for channel in buffer.as_slice() {
             channel.fill(0.0);
@@ -218,6 +236,7 @@ impl Plugin for Corrupt {
             beats: beats.unwrap_or(0.0),
             beats_per_sample: t.tempo.unwrap_or(120.0) / 60.0 / self.sample_rate,
             samples: buffer.samples() as u32,
+            loop_range: t.loop_range_beats(),
         };
         let reset = self.shared.reset.swap(false, Relaxed);
         self.player.process(&block, &settings, reset, &self.params.pattern, &self.shared.previous, |n| {

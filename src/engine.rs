@@ -25,6 +25,8 @@ pub struct Step {
     pub pitch: u8,
     pub vel: u8,
     pub gate: bool,
+    /// Protected from corruption and randomise.
+    pub lock: bool,
     /// Delay after the grid in 1/256 of a step, 0..=127.
     // shortcut: late-only swing, early hits need lookahead across the previous step.
     pub swing: u8,
@@ -32,13 +34,13 @@ pub struct Step {
 
 impl Step {
     fn to_bits(self) -> u32 {
-        u32::from_le_bytes([self.pitch, self.vel, self.gate as u8, self.swing])
+        u32::from_le_bytes([self.pitch, self.vel, self.gate as u8 | (self.lock as u8) << 1, self.swing])
     }
 
     /// Any bits give a valid step, so saved state needs no further checks.
     fn from_bits(bits: u32) -> Self {
-        let [pitch, vel, gate, swing] = bits.to_le_bytes();
-        Self { pitch: pitch.min(127), vel: vel.clamp(1, 127), gate: gate != 0, swing: swing.min(127) }
+        let [pitch, vel, flags, swing] = bits.to_le_bytes();
+        Self { pitch: pitch.min(127), vel: vel.clamp(1, 127), gate: flags & 1 != 0, lock: flags & 2 != 0, swing: swing.min(127) }
     }
 }
 
@@ -57,6 +59,11 @@ impl Pattern {
         self.0[seq][step].store(s.to_bits(), Relaxed);
     }
 
+    /// Writes only if the step is still `old`, so a user edit made meanwhile wins.
+    fn replace(&self, seq: usize, step: usize, old: Step, new: Step) -> bool {
+        self.0[seq][step].compare_exchange(old.to_bits(), new.to_bits(), Relaxed, Relaxed).is_ok()
+    }
+
     pub fn load(&self) -> PatternData {
         std::array::from_fn(|q| std::array::from_fn(|i| self.0[q][i].load(Relaxed)))
     }
@@ -64,7 +71,7 @@ impl Pattern {
     pub fn store(&self, data: &PatternData) {
         for (q, seq) in data.iter().enumerate() {
             for (i, bits) in seq.iter().enumerate() {
-                self.0[q][i].store(*bits, Relaxed);
+                self.set(q, i, Step::from_bits(*bits));
             }
         }
     }
@@ -72,10 +79,14 @@ impl Pattern {
     pub fn randomise(&self, rng: &mut Rng, s: &Settings) {
         for q in 0..2 {
             for i in 0..STEPS {
+                if self.get(q, i).lock {
+                    continue;
+                }
                 let step = Step {
                     pitch: rng.pitch(s),
                     vel: 64 + rng.below(64) as u8,
                     gate: rng.chance(0.75),
+                    lock: false,
                     swing: rng.below(26) as u8,
                 };
                 self.set(q, i, step);
@@ -116,6 +127,8 @@ impl Rng {
 #[derive(Clone, Copy)]
 pub struct Settings {
     pub len: [usize; 2],
+    /// A muted sequence keeps its position and keeps mutating.
+    pub mute: [bool; 2],
     pub scale: usize,
     pub key: u8,
     pub octaves: u8,
@@ -160,6 +173,8 @@ pub struct Block {
     pub beats: f64,
     pub beats_per_sample: f64,
     pub samples: u32,
+    /// Active song loop in beats; it may wrap in the middle of the block.
+    pub loop_range: Option<(f64, f64)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -183,20 +198,27 @@ pub struct Player {
 }
 
 impl Player {
+    /// The host interrupted processing: forget the position, but keep sounding notes so the next block ends them.
+    pub fn reset(&mut self) {
+        for v in &mut self.voices {
+            *v = Voice { held: v.held, ..Default::default() };
+        }
+        self.expected = None;
+        self.origin = 0.0;
+    }
+
     /// Plays one block. `previous` receives each sequence as it was before its last mutation.
     pub fn process(&mut self, b: &Block, s: &Settings, reset: bool, pattern: &Pattern, previous: &Pattern, mut out: impl FnMut(Note)) {
         if !b.playing {
-            self.silence(&mut out);
-            self.voices = Default::default();
-            self.expected = None;
-            self.origin = 0.0;
+            self.silence(0, &mut out);
+            self.reset();
             return;
         }
         let spb = s.steps_per_beat;
         // Loop, seek or new clock: old step positions mean nothing any more.
-        let jumped = self.expected.is_some_and(|e| (e - b.beats).abs() > 0.02);
-        if jumped || spb != self.steps_per_beat {
-            self.silence(&mut out);
+        let jumped = self.expected.is_some_and(|e| (e - b.beats).abs() > 0.005);
+        if jumped || self.expected.is_none() || spb != self.steps_per_beat {
+            self.silence(0, &mut out);
             for v in &mut self.voices {
                 v.pending = None;
                 if !jumped {
@@ -205,23 +227,50 @@ impl Player {
             }
         }
         self.steps_per_beat = spb;
+        if jumped && b.beats < self.origin {
+            self.origin = 0.0;
+        }
         if reset {
-            self.silence(&mut out);
+            self.silence(0, &mut out);
             self.voices = Default::default();
             self.origin = (b.beats * spb).ceil() / spb;
         }
-        self.expected = Some(b.beats + b.samples as f64 * b.beats_per_sample);
+        // Song position at a sample, and whether the loop has wrapped by then.
+        let beat_at = |sample: u32| {
+            let beat = b.beats + sample as f64 * b.beats_per_sample;
+            match b.loop_range {
+                Some((start, end)) if start < end && b.beats < end && beat >= end => (start + (beat - end) % (end - start), true),
+                _ => (beat, false),
+            }
+        };
+        // From the last sample: a wrap exactly at the block end must show up as a jump in the next block.
+        self.expected = Some(beat_at(b.samples.saturating_sub(1)).0 + b.beats_per_sample);
+        let mut wrapped = false;
 
         for sample in 0..b.samples {
             // The epsilon keeps rounding from placing a step one sample late.
-            let pos = (b.beats + sample as f64 * b.beats_per_sample - self.origin) * spb + 1e-6;
+            let (beat, in_wrap) = beat_at(sample);
+            let jumped = (jumped && sample == 0) || (in_wrap && !wrapped);
+            if in_wrap && !wrapped {
+                wrapped = true;
+                self.silence(sample, &mut out);
+                self.voices.iter_mut().for_each(|v| v.pending = None);
+                if beat < self.origin {
+                    self.origin = 0.0;
+                }
+            }
+            let pos = (beat - self.origin) * spb + 1e-6;
+            // Before the restart point of a reset (or in a count-in) nothing plays.
+            if pos < 0.0 {
+                continue;
+            }
             let step = pos.floor() as i64;
             for q in 0..2 {
                 let len = s.len[q] as i64;
                 let last = self.voices[q].last_step;
                 // Rounding can put a block start just before the last step: only a real jump may go back.
                 let new_step = match last {
-                    Some(l) => step > l || (jumped && sample == 0),
+                    Some(l) => step > l || jumped,
                     None => true,
                 };
                 if new_step {
@@ -230,21 +279,32 @@ impl Player {
                     }
                     self.voices[q].last_step = Some(step);
                     let st = pattern.get(q, step.rem_euclid(len) as usize);
-                    self.voices[q].pending = st.gate.then(|| (step as f64 + st.swing as f64 / 256.0, s.snap(st.pitch), st.vel));
+                    let at = step as f64 + st.swing as f64 / 256.0;
+                    // Landing late in a step (seek, clock change) must not start a note that is already over.
+                    let sounds = st.gate && !s.mute[q] && pos < at + s.note_len;
+                    self.voices[q].pending = sounds.then(|| (at, s.snap(st.pitch), st.vel));
                 }
                 if self.voices[q].held.is_some_and(|h| pos >= h.0) {
                     self.release(q, sample, &mut out);
                 }
-                if let Some((at, pitch, vel)) = self.voices[q].pending.filter(|p| pos >= p.0) {
-                    self.voices[q].pending = None;
-                    self.release(q, sample, &mut out);
-                    // Both sequences on one note: hand it over, or the first note-off would cut the second note.
-                    if self.voices[1 - q].held.is_some_and(|h| h.1 == pitch && h.2 == s.channel) {
-                        self.release(1 - q, sample, &mut out);
-                    }
-                    out(Note { sample, on: true, pitch, vel, channel: s.channel });
-                    self.voices[q].held = Some((at + s.note_len, pitch, s.channel));
+            }
+            let mut due = [0, 1].map(|q| self.voices[q].pending.take_if(|p| pos >= p.0));
+            // Both sequences start the same note together: play it once, at the louder velocity.
+            if let [Some(a), Some(b)] = &mut due {
+                if a.1 == b.1 {
+                    a.2 = a.2.max(b.2);
+                    due[1] = None;
                 }
+            }
+            for q in 0..2 {
+                let Some((at, pitch, vel)) = due[q] else { continue };
+                self.release(q, sample, &mut out);
+                // The other sequence holds this note: hand it over, or its note-off would cut this one.
+                if self.voices[1 - q].held.is_some_and(|h| h.1 == pitch && h.2 == s.channel) {
+                    self.release(1 - q, sample, &mut out);
+                }
+                out(Note { sample, on: true, pitch, vel, channel: s.channel });
+                self.voices[q].held = Some((at + s.note_len, pitch, s.channel));
             }
         }
     }
@@ -254,9 +314,9 @@ impl Player {
         self.voices[seq].last_step.map(|s| s.rem_euclid(len as i64) as usize)
     }
 
-    fn silence(&mut self, out: &mut impl FnMut(Note)) {
-        self.release(0, 0, out);
-        self.release(1, 0, out);
+    fn silence(&mut self, sample: u32, out: &mut impl FnMut(Note)) {
+        self.release(0, sample, out);
+        self.release(1, sample, out);
     }
 
     fn release(&mut self, q: usize, sample: u32, out: &mut impl FnMut(Note)) {
@@ -273,6 +333,9 @@ impl Player {
         let old: [Step; STEPS] = std::array::from_fn(|i| pattern.get(q, i));
         let mut changed = false;
         for (i, before) in old.iter().enumerate() {
+            if before.lock {
+                continue;
+            }
             let mut st = *before;
             if r.chance(s.corrupt * s.pitch) {
                 st.pitch = r.pitch(s);
@@ -287,8 +350,7 @@ impl Player {
                 st.swing = (st.swing as i32 + r.below(77) as i32 - 38).clamp(0, 127) as u8;
             }
             if st != *before {
-                pattern.set(q, i, st);
-                changed = true;
+                changed |= pattern.replace(q, i, *before, st);
             }
         }
         if changed {
@@ -305,7 +367,7 @@ mod tests {
 
     fn settings() -> Settings {
         Settings {
-            len: [8, 5], scale: 0, key: 0, octaves: 2, quantize: true, steps_per_beat: 4.0, note_len: 0.8,
+            len: [8, 5], mute: [false; 2], scale: 0, key: 0, octaves: 2, quantize: true, steps_per_beat: 4.0, note_len: 0.8,
             channel: 0, corrupt: 0.0, pitch: 1.0, gate: 0.0, vel: 1.0, swing: 0.0,
         }
     }
@@ -313,14 +375,14 @@ mod tests {
     fn pattern(gate_b: bool) -> Pattern {
         let p = Pattern::default();
         for i in 0..STEPS {
-            p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, swing: 0 });
-            p.set(1, i, Step { pitch: 48, vel: 100, gate: gate_b, swing: 0 });
+            p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
+            p.set(1, i, Step { pitch: 48, vel: 100, gate: gate_b, lock: false, swing: 0 });
         }
         p
     }
 
     fn block(beats: f64, samples: u32) -> Block {
-        Block { playing: true, beats, beats_per_sample: BPS, samples }
+        Block { playing: true, beats, beats_per_sample: BPS, samples, loop_range: None }
     }
 
     /// Plays blocks of `size` over [from, to) beats; returns notes with absolute sample times.
@@ -349,7 +411,8 @@ mod tests {
         let (p, mut s) = (pattern(true), settings());
         s.quantize = false;
         let want = run(&mut Player::default(), &s, &p, 0.0, 8.0, 384_000);
-        assert_eq!(want.iter().filter(|n| n.on).count(), 64);
+        // Sequence B always plays 48, so it merges with A on A's step 1.
+        assert_eq!(want.iter().filter(|n| n.on).count(), 60);
         for size in [1, 32, 441, 512, 1024] {
             let mut pl = Player::default();
             let mut got = run(&mut pl, &s, &p, 0.0, 8.0, size);
@@ -405,8 +468,57 @@ mod tests {
         assert_eq!(run(&mut pl, &s, &p, 0.0, 0.25, 64)[0].sample, 1500); // a quarter of a 6000-sample step
         run(&mut pl, &s, &p, 0.25, 0.6, 64);
         pl.process(&block(0.6, 64), &s, true, &p, &p, |_| {});
-        run(&mut pl, &s, &p, 0.6 + 64.0 * BPS, 0.76, 64);
+        let wait = run(&mut pl, &s, &p, 0.6 + 64.0 * BPS, 0.749, 64);
+        assert!(wait.is_empty() && pl.playhead(0, 8).is_none(), "nothing plays before the restart");
+        run(&mut pl, &s, &p, 0.749, 0.76, 64);
         assert_eq!(pl.playhead(0, 8), Some(0));
+    }
+
+    #[test]
+    fn loop_wrap_inside_a_block_equals_a_split_block() {
+        let (p, s) = (pattern(true), settings());
+        let whole = |samples, beats| Block { loop_range: Some((0.0, 1.9)), ..block(beats, samples) };
+        let (mut one, mut two) = (vec![], vec![]);
+        let mut pl = Player::default();
+        pl.process(&whole(60_000, 0.0), &s, false, &p, &p, |e| one.push(e)); // loop ends at sample 45600
+        assert_eq!(pl.playhead(0, 8), Some(2));
+        let mut pl = Player::default();
+        pl.process(&whole(45_600, 0.0), &s, false, &p, &p, |e| two.push(e));
+        pl.process(&whole(14_400, 0.0), &s, false, &p, &p, |e| two.push(Note { sample: e.sample + 45_600, ..e }));
+        assert_eq!(one, two);
+        sounding(&one);
+    }
+
+    #[test]
+    fn host_reset_still_ends_the_sounding_note() {
+        let (p, s) = (pattern(false), settings());
+        let mut pl = Player::default();
+        let mut notes = run(&mut pl, &s, &p, 0.0, 0.1, 512);
+        pl.reset();
+        pl.process(&Block { playing: false, ..block(0.0, 64) }, &s, false, &p, &p, |e| notes.push(e));
+        assert_eq!((notes.len(), sounding(&notes)), (2, 0));
+    }
+
+    #[test]
+    fn clock_change_late_in_a_step_starts_no_expired_note() {
+        let (p, mut s) = (pattern(false), settings());
+        let mut pl = Player::default();
+        run(&mut pl, &s, &p, 0.0, 0.45, 64);
+        s.steps_per_beat = 2.0;
+        assert!(run(&mut pl, &s, &p, 0.45, 0.49, 64).iter().all(|n| !n.on));
+    }
+
+    #[test]
+    fn locked_steps_survive_and_muted_sequence_is_silent() {
+        let (p, mut s) = (pattern(true), settings());
+        p.set(0, 3, Step { lock: true, ..p.get(0, 3) });
+        let locked = p.get(0, 3);
+        s.corrupt = 1.0;
+        s.gate = 1.0;
+        s.mute = [true, true];
+        assert!(run(&mut Player::default(), &s, &p, 0.0, 16.0, 512).is_empty());
+        p.randomise(&mut Rng::default(), &s);
+        assert_eq!(p.get(0, 3), locked);
     }
 
     #[test]
