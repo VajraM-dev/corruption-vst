@@ -2,7 +2,7 @@
 
 **Dual shift-register MIDI sequencer with probabilistic corruption engine.**
 
-CORRUPT is a VST3 MIDI effect plugin built with JUCE. It generates and mutates MIDI note sequences using two independent sequencers and a corruption engine. Route its output to any synth — CORRUPT doesn't make sound, it makes patterns.
+CORRUPT is a VST3 MIDI sequencer plugin written in Rust. It generates and mutates MIDI note sequences using two independent sequencers and a corruption engine. Route its output to any synth — CORRUPT doesn't make sound, it makes patterns.
 
 ## Core Concept
 
@@ -13,65 +13,41 @@ Two sequencers (A and B) run independently with different lengths (1-8 steps), c
 ## Features
 
 ### Dual Sequencer
-- Two independent 8-step sequencers (Seq A, Seq B)
-- Per-step pitch, gate, velocity, and swing offset
-- Adjustable length (1-8) per sequencer — different lengths create phasing
-- Click steps to toggle gates on/off (Bit Flip)
-- Playhead tracking with visual feedback
+- Two independent 8-step sequencers (Seq A, Seq B), length 1-8 each, with a mute per sequencer
+- Click a step to toggle its gate, drag for pitch, Shift+drag for velocity, right-click to lock it against corruption
+- Playback follows the song position, so loops and seeks always land on the same step
 
 ### Corruption Engine
-- **Master CORRUPT knob** (0-100%) scales all mutation rates
-- **Pitch** — replaces step pitch with a new random value within scale constraints
-- **Gate** — probabilistically toggles steps on/off
-- **Velocity** — nudges velocity up/down by a random delta
-- **Swing** — shifts individual step timing relative to the grid
-- Mutations fire at the end of each sequencer cycle
+- **CORRUPT** (0-100%) scales all mutation rates; mutations fire at the end of each sequencer cycle
+- **Pitch**, **Gate**, **Velocity**, **Swing** set how likely each step property is to change; swing delays a step by up to half a step
+- **UNDO** brings back the pattern from before the last mutation, RANDOM or recall; **RANDOM** rolls a new pattern
 
-### Scale Quantization
-- **QTZ toggle** — on = scale-locked, off = chromatic
-- **11 scales**: Minor, Major, Dorian, Phrygian, Lydian, Mixolydian, Pentatonic, Blues, Harmonic Minor, Whole Tone, Chromatic
-- **12 keys**: C through B
-- **Octave range**: 1-4 octaves
+### Scale, Clock, Output
+- 11 scales, 12 keys, 1-4 octaves. **QTZ** snaps notes at play time, so changing scale or key is reversible
+- Clock 1/4, 1/8, 1/16, 1/32, triplet; note length 5-100% of a step; MIDI channel 1-16
+- Every setting is a host parameter: automatable and saved with the project
 
-### Clock & Timing
-- Syncs to DAW host tempo
-- Clock divisions: 1/4, 1/8, 1/16, 1/32, Triplet
-- Sample-accurate step advancement
-
-### Buffer System
-- 8 snapshot slots to save/recall sequencer states
-- Saves both sequencer patterns, lengths, and scale/key settings
-- SAVE / CLR / RST actions
-
-### State Persistence
-- Full state serialization — all settings survive DAW project save/reload
-- Includes sequencer data, knob values, buffer contents, scale/key/clock settings
-
-### Visual Design
-- Brutalist monochrome aesthetic (black/white/gray only)
-- Custom arc-ring knobs with dot indicators
-- Grain texture overlay on plugin surface
-- Step noise overlay proportional to corruption amount
-- Header glitch animation above 60% corruption
-- Staggered fade-in animation on load
+### Buffers
+- 8 slots store pattern, lengths, scale, key, octaves, quantize, clock and note length. **RST** restarts both sequencers on the next step
 
 ## Tech Stack
 
-- **Framework**: JUCE 8.0.12 (C++17)
-- **Build**: Visual Studio 2022 Build Tools, MSBuild
-- **Format**: VST3
-- **Primary test host**: Ableton Live 12
+Rust, nih-plug (CLAP), clap-wrapper-rs (VST3 entry point), VIZIA GUI. No JUCE. All dependencies are permissive except five unmodified MPL-2.0 crates used by VIZIA (listed in `deny.toml`): credit them and include the licence notices when distributing.
 
 ## Building
 
-Run `build.bat` from a terminal, or open `corrupt/Builds/VisualStudio2022/corrupt.sln` in VS2022 and build (Ctrl+Shift+B).
-
-The VST3 output lands at:
+```bash
+cargo test --lib                     # engine tests
+./bundle.sh                          # target/bundled/CORRUPT 2.vst3
+./bundle.sh --install                # also copies it to VST3_DIR; close the DAW first
+cargo deny check licenses sources    # licence gate
 ```
-corrupt/Builds/VisualStudio2022/x64/Debug/VST3/corrupt.vst3
-```
 
-Copy the `corrupt.vst3` folder to your DAW's VST3 plugin directory and rescan.
+Copy the whole `CORRUPT 2.vst3` folder to share it. Windows x64 only, unsigned.
+
+GUI preview without a DAW: `cargo run --release --features standalone -- -b dummy`.
+
+Never enable nih-plug's `vst3` feature (GPLv3) and never change `CLAP_ID` (it breaks saved sets).
 
 ## Usage
 
@@ -86,13 +62,10 @@ Copy the `corrupt.vst3` folder to your DAW's VST3 plugin directory and rescan.
 ## Project Structure
 
 ```
-corrupt/Source/
-  PluginProcessor.h/.cpp       — JUCE bridge: MIDI output, host clock, APVTS, state
-  PluginEditor.h/.cpp          — UI layout, step display, 30fps timer
-  CorruptLookAndFeel.h/.cpp    — Monochrome visual styling, arc knobs
-  engine/
-    Sequencer.h/.cpp           — Pure C++ step data, playhead, randomization
-    CorruptionEngine.h/.cpp    — Probabilistic mutation with scale constraints
+src/engine.rs   sequencer, corruption, note scheduling, tests
+src/lib.rs      parameters, saved state, plugin entry points
+src/editor.rs   GUI
+corrupt/        old JUCE version, to be removed after the port is accepted
 ```
 
 ## License
