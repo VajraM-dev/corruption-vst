@@ -217,7 +217,7 @@ impl Default for Corrupt {
 
 impl Plugin for Corrupt {
     const NAME: &'static str = "Corruption";
-    const VENDOR: &'static str = "Bonk Record Plugins";
+    const VENDOR: &'static str = "Bonk Records";
     const URL: &'static str = "https://github.com/VajraM-dev/corruption-vst";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
