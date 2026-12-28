@@ -3,12 +3,21 @@ name: Build
 on:
   push:
     branches:
-      - rust-port
-      - dev
       - main
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Mac runner. If GitHub has none free, try another one.
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-latest
 
 permissions:
   contents: read
@@ -16,18 +25,13 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    # Default is an Intel Mac, which builds both architectures. GitHub drops Intel after August 2027: then use macos-latest.
+    runs-on: ${{ matrix.name == 'windows-x64' && 'windows-latest' || matrix.name == 'linux-x64' && 'ubuntu-22.04' || inputs.mac_runner || 'macos-15-intel' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows-x64
-            os: windows-latest
-          - name: linux-x64
-            os: ubuntu-22.04
-          # Intel runner because GitHub's Apple Silicon queue drops jobs; it ends after August 2027, then switch to macos-latest.
-          - name: macos-universal
-            os: macos-15-intel
+        # Macs are scarce, so pull requests skip them.
+        name: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-x64","linux-x64"]' || '["windows-x64","linux-x64","macos-universal"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
