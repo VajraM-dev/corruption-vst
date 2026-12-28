@@ -230,6 +230,16 @@ pub fn create(params: Arc<CorruptParams>, shared: Arc<Shared>) -> Option<Box<dyn
         assets::register_noto_sans_bold(cx);
         let _ = cx.add_stylesheet(STYLE);
 
+        // VIZIA stops tracking the mouse once a drag leaves the window, and on Windows baseview never reports it coming back:
+        // every later click would go to the old control. Report it on each move.
+        cx.add_global_listener(|cx, event| {
+            event.map(|e, _| {
+                if let WindowEvent::MouseMove(..) = e {
+                    cx.emit(WindowEvent::MouseEnter);
+                }
+            });
+        });
+
         Ui { params: params.clone(), shared: shared.clone(), active_slot: 0, status: WELCOME.to_string(), hover: None, cleared: None }.build(cx);
 
         VStack::new(cx, |cx| {
