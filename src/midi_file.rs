@@ -36,53 +36,65 @@ struct Event {
     kind: EventKind,
 }
 
+#[derive(Clone, Copy)]
 struct Note {
     start: u64,
     gate_end: u64,
     off: u64,
     pitch: u8,
     vel: u8,
-    index: usize,
     /// Where the envelope of this note began.
     env_start: u64,
 }
 
+impl Note {
+    fn moved(&self, by: u64) -> Self {
+        Self { start: self.start + by, gate_end: self.gate_end + by, off: self.off + by, env_start: self.env_start + by, ..*self }
+    }
+}
+
+/// One clip holding all tracks on the channel of the first, so no DAW splits it. The first track leads a shared envelope.
 pub fn write(tracks: &[Track], beats_per_sec: f64) -> Vec<u8> {
     let bps = if beats_per_sec.is_finite() && beats_per_sec > 0.0 { beats_per_sec } else { 2.0 };
+    let body = body(tracks, bps);
     let mut out = Vec::new();
     out.extend_from_slice(b"MThd");
     out.extend_from_slice(&6u32.to_be_bytes());
-    let format: u16 = if tracks.len() > 1 { 1 } else { 0 };
-    out.extend_from_slice(&format.to_be_bytes());
-    out.extend_from_slice(&(tracks.len() as u16).to_be_bytes());
-    out.extend_from_slice(&DIVISION.to_be_bytes());
-    for track in tracks {
-        let body = track_body(track, bps);
-        out.extend_from_slice(b"MTrk");
-        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-        out.extend_from_slice(&body);
+    for word in [0, 1, DIVISION] {
+        out.extend_from_slice(&u16::to_be_bytes(word));
     }
+    out.extend_from_slice(b"MTrk");
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(&body);
     out
 }
 
-fn track_body(track: &Track, bps: f64) -> Vec<u8> {
-    let beats = track.clip.beats;
-    let valid = beats.is_finite() && beats > 0.0;
-    let end_tick = if valid { (beats * PPQ).round().max(1.0) as u64 } else { 0 };
-    let channel = track.channel.min(15);
-    let notes = prepare_notes(track, end_tick, bps);
+fn body(tracks: &[Track], bps: f64) -> Vec<u8> {
+    let length = |t: &Track| if t.clip.beats.is_finite() && t.clip.beats > 0.0 { (t.clip.beats * PPQ).round().max(1.0) as u64 } else { 0 };
+    let end_tick = tracks.iter().map(length).max().unwrap_or(0);
+    let channel = tracks.first().map_or(0, |t| t.channel.min(15));
+    // A shorter clip repeats until the longer one ends.
+    let mut parts: Vec<Vec<Note>> = tracks
+        .iter()
+        .map(|t| {
+            let (own, once) = (length(t), prepare_notes(t, length(t), bps));
+            let repeats = if own == 0 { 0 } else { end_tick / own };
+            (0..repeats).flat_map(|r| once.iter().map(move |n| n.moved(r * own))).collect()
+        })
+        .collect();
     let mut events = Vec::new();
     let mut seq = 0;
 
-    if let Some(time) = track.glide {
+    if let Some(time) = tracks.iter().find_map(|t| t.glide) {
         push_cc(&mut events, &mut seq, 0, 65, 127);
         push_cc(&mut events, &mut seq, 0, 5, time.min(127));
     }
-    if let Some(env) = track.env {
-        if end_tick > 0 {
-            envelope_cc(env, &notes, end_tick, bps, &mut events, &mut seq);
-        }
+    if end_tick > 0 && tracks.iter().any(|t| t.env.is_some()) {
+        let envs: Vec<_> = tracks.iter().map(|t| t.env).collect();
+        envelope_cc(&envs, &parts, end_tick, bps, &mut events, &mut seq);
     }
+    let mut notes: Vec<Note> = parts.drain(..).flatten().collect();
+    one_note_per_key(&mut notes);
     for note in &notes {
         events.push(Event { tick: note.start, seq, kind: EventKind::On { pitch: note.pitch, vel: note.vel } });
         seq += 1;
@@ -119,6 +131,26 @@ fn track_body(track: &Track, bps: f64) -> Vec<u8> {
     body
 }
 
+/// Joins equal keys that start together and ends a key before it starts again: either would leave a stuck note.
+fn one_note_per_key(notes: &mut Vec<Note>) {
+    notes.sort_by_key(|n| (n.start, n.pitch));
+    notes.dedup_by(|b, a| {
+        let same = a.start == b.start && a.pitch == b.pitch;
+        if same {
+            a.vel = a.vel.max(b.vel);
+            a.gate_end = a.gate_end.max(b.gate_end);
+            a.off = a.off.max(b.off);
+        }
+        same
+    });
+    for i in 0..notes.len() {
+        let pitch = notes[i].pitch;
+        if let Some(next) = notes[i + 1..].iter().find(|n| n.pitch == pitch).map(|n| n.start) {
+            notes[i].off = notes[i].off.min(next);
+        }
+    }
+}
+
 fn prepare_notes(track: &Track, end_tick: u64, bps: f64) -> Vec<Note> {
     let beats = track.clip.beats;
     let mut notes = Vec::with_capacity(track.clip.notes.len());
@@ -132,7 +164,7 @@ fn prepare_notes(track: &Track, end_tick: u64, bps: f64) -> Vec<Note> {
             0
         }
     });
-    for (index, n) in track.clip.notes.iter().enumerate() {
+    for n in track.clip.notes.iter() {
         let raw_start = n.at + n.late;
         let start_beat = if raw_start.is_finite() {
             if raw_start < 0.0 || raw_start >= beats {
@@ -156,21 +188,10 @@ fn prepare_notes(track: &Track, end_tick: u64, bps: f64) -> Vec<Note> {
             off: gate_end,
             pitch: n.pitch.min(127),
             vel: n.vel.clamp(1, 127),
-            index,
             env_start: start_tick,
         });
     }
-    notes.sort_by_key(|n| (n.start, n.pitch, n.index));
-    // Two starts of one key on the same tick would leave a stuck note.
-    notes.dedup_by(|b, a| {
-        let same = a.start == b.start && a.pitch == b.pitch;
-        if same {
-            a.vel = a.vel.max(b.vel);
-            a.gate_end = a.gate_end.max(b.gate_end);
-            a.off = a.gate_end;
-        }
-        same
-    });
+    one_note_per_key(&mut notes);
     if track.slur {
         for i in 1..notes.len() {
             if notes[i - 1].gate_end > notes[i].start && notes[i - 1].pitch != notes[i].pitch {
@@ -191,63 +212,35 @@ fn prepare_notes(track: &Track, end_tick: u64, bps: f64) -> Vec<Note> {
             notes[i].off = off.min(end_tick);
         }
     }
-    for i in 0..notes.len() {
-        let pitch = notes[i].pitch;
-        let start = notes[i].start;
-        if let Some(next) = notes[i + 1..].iter().find(|n| n.pitch == pitch && n.start >= start).map(|n| n.start) {
-            if next < notes[i].off {
-                notes[i].off = next;
-            }
-        }
-    }
+    one_note_per_key(&mut notes);
     notes
 }
 
-fn envelope_cc(env: Env, notes: &[Note], end_tick: u64, bps: f64, events: &mut Vec<Event>, seq: &mut usize) {
-    let end_sec = end_tick as f64 / PPQ / bps;
-    let steps = ((end_sec / 0.01).ceil() as u64).min(1_000_000);
-    let mut ticks = Vec::new();
-    for i in 0..=steps {
-        let t = i as f64 * 0.01;
-        let tick = ((t * bps * PPQ).round() as u64).min(end_tick);
-        if ticks.last() != Some(&tick) {
-            ticks.push(tick);
-        }
-        if tick == end_tick {
-            break;
-        }
+/// The first track with a sounding note sets the volume; one without an envelope plays at full level.
+fn envelope_cc(envs: &[Option<Env>], parts: &[Vec<Note>], end_tick: u64, bps: f64, events: &mut Vec<Event>, seq: &mut usize) {
+    let to_ticks = |secs: f64| (secs * bps * PPQ).round().max(0.0) as u64;
+    let steps = ((end_tick as f64 / PPQ / bps / 0.01).ceil() as u64).min(1_000_000);
+    let mut ticks: Vec<u64> = (0..=steps).map(|i| to_ticks(i as f64 * 0.01)).collect();
+    // Also where an envelope starts or turns, so short notes are not skipped.
+    for (env, notes) in envs.iter().zip(parts) {
+        let attack = to_ticks(env.map_or(0.0, |e| e.attack));
+        ticks.extend(notes.iter().flat_map(|n| [n.start, (n.start + n.gate_end) / 2, n.gate_end, n.env_start + attack, n.off]));
     }
-    if ticks.last() != Some(&end_tick) {
-        ticks.push(end_tick);
-    }
-    // A new note restarts the envelope, so put a sample on its start tick too.
-    // Also where the envelope turns, so short notes are not skipped.
-    let attack = (env.attack * bps * PPQ).round().max(0.0) as u64;
-    ticks.extend(notes.iter().flat_map(|n| [n.start, (n.start + n.gate_end) / 2, n.gate_end, n.env_start + attack]).filter(|t| *t <= end_tick));
+    ticks.retain(|t| *t < end_tick);
     ticks.sort_unstable();
     ticks.dedup();
-    let mut previous: Option<u8> = None;
+    let mut previous = None;
     for tick in ticks {
-        let value = envelope_value(env, notes, tick, bps);
+        let sounding = |notes: &Vec<Note>| notes[..notes.partition_point(|n| n.start <= tick)].last().copied().filter(|n| tick < n.off);
+        let Some((env, note)) = envs.iter().zip(parts).find_map(|(env, notes)| Some((env, sounding(notes)?))) else { continue };
+        let secs = |ticks: u64| ticks as f64 / PPQ / bps;
+        let level = env.map_or(1.0, |e| e.level(secs(tick - note.env_start), secs(note.gate_end - note.env_start)));
+        let value = (level.clamp(0.0, 1.0) * 127.0).round() as u8;
         if previous != Some(value) {
             push_cc(events, seq, tick, 11, value);
             previous = Some(value);
         }
     }
-}
-
-fn envelope_value(env: Env, notes: &[Note], tick: u64, bps: f64) -> u8 {
-    let active = notes.partition_point(|n| n.start <= tick);
-    if active == 0 {
-        return 0;
-    }
-    let note = &notes[active - 1];
-    let to_secs = |ticks: u64| ticks as f64 / PPQ / bps;
-    let since_on = to_secs(tick.saturating_sub(note.env_start));
-    let gate = to_secs(note.gate_end.saturating_sub(note.env_start));
-    let level = env.level(since_on, gate);
-    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
-    (level * 127.0).round() as u8
 }
 
 fn push_cc(events: &mut Vec<Event>, seq: &mut usize, tick: u64, cc: u8, value: u8) {
@@ -394,8 +387,10 @@ mod tests {
             ],
             2.0,
         ));
-        assert_eq!((two.format, two.ntrks, two.division), (1, 2, 960));
-        assert_eq!(two.tracks.len(), 2);
+        // One clip on one channel; the shorter part repeats to the end.
+        assert_eq!((two.format, two.ntrks, two.division), (0, 1, 960));
+        let ons: Vec<_> = two.tracks[0].iter().filter(|(_, e)| matches!(e, Ev::On { ch: 0, pitch: 60, .. })).map(|(t, _)| *t).collect();
+        assert_eq!(ons, [0, 1920]);
     }
 
     #[test]

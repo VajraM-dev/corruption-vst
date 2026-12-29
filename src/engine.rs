@@ -26,25 +26,40 @@ pub const CLOCKS: [(&str, f64); 5] = [("1/4", 1.0), ("1/8", 2.0), ("1/16", 4.0),
 pub const LENGTHS: [(&str, f64); 9] =
     [("FREE", 0.0), ("1/2", 2.0), ("1/4", 1.0), ("1/8", 0.5), ("1/8T", 1.0 / 3.0), ("1/16", 0.25), ("1/16T", 1.0 / 6.0), ("1/32", 0.125), ("1/64", 0.0625)];
 /// Genre, name and scale degrees (0 = root), one chord each. Append only: projects store the index.
-pub const PROGRESSIONS: [(&str, &str, &[u8]); 11] = [
-    ("TECHNO", "i - i - i - II", &[0, 0, 0, 1]),
-    ("TECHNO", "i - i - VI - VII", &[0, 0, 5, 6]),
-    ("TECHNO", "i - iv - i - v", &[0, 3, 0, 4]),
-    ("HOUSE", "i - VII - VI - VII", &[0, 6, 5, 6]),
-    ("HOUSE", "ii - V - I - vi", &[1, 4, 0, 5]),
-    ("HOUSE", "i - iv - VII - III", &[0, 3, 6, 2]),
-    ("DNB", "i - VI - III - VII", &[0, 5, 2, 6]),
-    ("DNB", "i - iv - VI - v", &[0, 3, 5, 4]),
-    ("DNB", "i - VI - iv - v", &[0, 5, 3, 4]),
-    ("TRANCE", "VI - VII - i - i", &[5, 6, 0, 0]),
-    ("TRANCE", "i - VI - III - VII", &[0, 5, 2, 6]),
+pub const PROGRESSIONS: [(&str, &str, [u8; CHORDS]); 11] = [
+    ("TECHNO", "i - i - i - II", [0, 0, 0, 1]),
+    ("TECHNO", "i - i - VI - VII", [0, 0, 5, 6]),
+    ("TECHNO", "i - iv - i - v", [0, 3, 0, 4]),
+    ("HOUSE", "i - VII - VI - VII", [0, 6, 5, 6]),
+    ("HOUSE", "ii - V - I - vi", [1, 4, 0, 5]),
+    ("HOUSE", "i - iv - VII - III", [0, 3, 6, 2]),
+    ("DNB", "i - VI - III - VII", [0, 5, 2, 6]),
+    ("DNB", "i - iv - VI - v", [0, 3, 5, 4]),
+    ("DNB", "i - VI - iv - v", [0, 5, 3, 4]),
+    ("TRANCE", "VI - VII - i - i", [5, 6, 0, 0]),
+    ("TRANCE", "i - VI - III - VII", [0, 5, 2, 6]),
 ];
-/// Most chords in a progression.
-const CHORDS: usize = 4;
+/// Chords in a progression.
+pub const CHORDS: usize = 4;
 /// Notes kept per sequence: 8 bars of 4/4 at 1/32 are 256.
 const HISTORY: usize = 1024;
 /// Keeps rounding from placing an event one sample late, in beats.
 const EPS: f64 = 1e-7;
+
+/// Roman numeral of the chord on a scale degree: upper case major, lower case minor, ° diminished.
+pub fn chord_name(scale: usize, degree: u8) -> String {
+    let notes = SCALES[scale].1;
+    // Scales without seven notes borrow major or minor, as SeqSettings::note does.
+    let seven = if notes.len() == 7 { notes } else { SCALES[if notes.contains(&4) && !notes.contains(&3) { 1 } else { 0 }].1 };
+    let d = degree as usize % 7;
+    let above = |n: usize| (seven[(d + n) % 7] + 12 - seven[d]) % 12;
+    let name = ["I", "II", "III", "IV", "V", "VI", "VII"][d];
+    match (above(2), above(4)) {
+        (3, 6) => format!("{}°", name.to_lowercase()),
+        (3, _) => name.to_lowercase(),
+        _ => name.to_string(),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
@@ -260,8 +275,8 @@ impl Env {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Progression {
-    /// Index into PROGRESSIONS.
-    pub preset: usize,
+    /// Scale degree of each chord, 0..=6.
+    pub chords: [u8; CHORDS],
     pub bars_per_chord: u8,
     /// Chance that one chord is replaced each time round.
     pub evolve: f32,
@@ -585,8 +600,8 @@ pub struct Player {
     pub clips: [Clip; 2],
     /// The frozen state the clips belong to.
     captured: [bool; 2],
-    /// Working copy of each progression, which evolves, and the preset it came from.
-    chords: [([u8; CHORDS], usize); 2],
+    /// Working copy of each progression, which evolves, and the chosen chords it came from.
+    chords: [[[u8; CHORDS]; 2]; 2],
     shifted: [Vec<Cand>; 2],
     /// ALTERNATE: the chosen winner loses the next clash.
     turn: bool,
@@ -614,7 +629,7 @@ impl Default for Player {
             history: [History::with_room(), History::with_room()],
             clips: [clip(), clip()],
             captured: [false; 2],
-            chords: [([0; CHORDS], usize::MAX); 2],
+            chords: Default::default(),
             shifted: [Vec::with_capacity(STEPS), Vec::with_capacity(STEPS)],
             turn: false,
             sent: Default::default(),
@@ -637,7 +652,7 @@ impl Player {
     pub fn load_clips(&mut self, clips: &[Clip; 2], frozen: [bool; 2]) {
         self.reset();
         self.history.iter_mut().for_each(History::clear);
-        self.chords = [([0; CHORDS], usize::MAX); 2];
+        self.chords = Default::default();
         (self.offset, self.turn) = (0.0, false);
         (self.locked, self.thawed, self.clip_start) = ([None; 2], [false; 2], [0.0; 2]);
         for q in 0..2 {
@@ -1162,20 +1177,18 @@ impl Player {
             (v.chord, v.chord_at) = (0, None);
             return;
         };
-        let preset = PROGRESSIONS[p.preset].2;
-        let (chords, from) = &mut self.chords[q];
-        if *from != p.preset {
-            *from = p.preset;
-            chords[..preset.len()].copy_from_slice(preset);
+        let [chords, from] = &mut self.chords[q];
+        if *from != p.chords {
+            (*from, *chords) = (p.chords, p.chords);
         }
-        let n = preset.len() as i64;
+        let n = CHORDS as i64;
         let at = (bars / p.bars_per_chord as f64 + EPS).floor() as i64;
         if v.chord_at != Some(at) || looped {
             let again = v.chord_at.is_some_and(|l| looped || at.div_euclid(n) > l.div_euclid(n));
             if again && !s.frozen && self.rng.chance(p.evolve) {
-                // The first chord stays; another becomes a related one or returns to the preset.
-                let i = 1 + self.rng.below(preset.len() as u32 - 1) as usize;
-                chords[i] = (preset[i] + [0, 2, 5][self.rng.below(3) as usize]) % 7;
+                // The first chord stays; another becomes a related one or returns to the chosen one.
+                let i = 1 + self.rng.below(CHORDS as u32 - 1) as usize;
+                chords[i] = (p.chords[i] + [0, 2, 5][self.rng.below(3) as usize]) % 7;
             }
             v.chord_at = Some(at);
         }

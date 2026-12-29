@@ -837,3 +837,36 @@ fn every_note_on_has_a_note_off_for_all_articulations_and_overlaps() {
         }
     }
 }
+
+#[test]
+fn staccato_halves_and_legato_fills_the_gap() {
+    let p = pattern(false);
+    // The notes of steps 1 and 2: lengths in steps, from note-on to note-off.
+    let lengths = |articulation| {
+        let mut s = settings();
+        s.seq[0] = SeqSettings { articulation, quantize: false, ..s.seq[0] };
+        let notes = run(&mut Player::default(), &s, &p, 0.0, 1.0, 512);
+        [48, 49].map(|pitch| {
+            let at = |on| notes.iter().find(|n| n.pitch == pitch && n.on == on).unwrap().sample as f64 * BPS * 4.0;
+            ((at(false) - at(true)) * 100.0).round() / 100.0
+        })
+    };
+    assert_eq!(lengths(Articulation::Normal), [0.8, 0.8]);
+    assert_eq!(lengths(Articulation::Staccato), [0.4, 0.4]);
+    // A step plus 10 ms of overlap.
+    assert_eq!(lengths(Articulation::Legato), [1.08, 1.08]);
+    assert_eq!(lengths(Articulation::Glide), [1.08, 1.08]);
+}
+
+#[test]
+fn chosen_chords_move_the_pattern_bar_by_bar() {
+    let p = Pattern::default();
+    p.set(0, 0, Step { pitch: 48, vel: 100, gate: true, lock: false, swing: 0 });
+    let mut s = settings();
+    s.seq[0] = SeqSettings { len: 16, progression: Some(Progression { chords: [0, 3, 5, 6], bars_per_chord: 1, evolve: 0.0 }), ..s.seq[0] };
+    let notes = run(&mut Player::default(), &s, &p, 0.0, 16.0, 512);
+    let ons: Vec<u8> = notes.iter().filter(|n| n.on).map(|n| n.pitch).collect();
+    // C minor: i, iv, then VI and VII below the root.
+    assert_eq!(ons, [48, 53, 44, 46]);
+    assert_eq!([0, 1, 2, 4].map(|d| chord_name(0, d)), ["i", "ii°", "III", "v"]);
+}

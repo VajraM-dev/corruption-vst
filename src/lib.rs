@@ -4,7 +4,7 @@ pub mod engine;
 mod midi_file;
 
 use engine::{
-    Articulation, Block, Clip, Env, History, Out, Pattern, PatternData, Player, Progression, Rng, SeqSettings, Settings, ARTICULATIONS, CLOCKS, KEYS, LENGTHS, OVERLAPS,
+    Articulation, Block, Clip, Env, History, Out, Pattern, PatternData, Player, Progression, Rng, SeqSettings, Settings, ARTICULATIONS, CHORDS, CLOCKS, KEYS, LENGTHS, OVERLAPS,
     PROGRESSIONS, SCALES, STEPS,
 };
 use nih_plug::params::persist::PersistentField;
@@ -167,9 +167,18 @@ pub struct SeqParams {
 
     #[id = "prog"]
     pub progression: BoolParam,
-    /// Index into PROGRESSIONS.
+    /// Index into PROGRESSIONS: only what the menu shows. The chords below are what plays.
     #[id = "preset"]
     pub preset: IntParam,
+    /// Scale degrees, 0..=6.
+    #[id = "chord1"]
+    pub chord1: IntParam,
+    #[id = "chord2"]
+    pub chord2: IntParam,
+    #[id = "chord3"]
+    pub chord3: IntParam,
+    #[id = "chord4"]
+    pub chord4: IntParam,
     /// Bars per chord: 0, 1, 2 = 1, 2, 4 bars.
     #[id = "chordbars"]
     pub chord_bars: IntParam,
@@ -268,6 +277,11 @@ fn choice(name: &str, default: i32, names: Vec<&'static str>) -> IntParam {
         .with_string_to_value(Arc::new(move |s| lookup.iter().position(|n| n.eq_ignore_ascii_case(s.trim())).map(|i| i as i32)))
 }
 
+/// Chord of the first preset, shown as 1 to 7.
+fn degree(name: &str, i: usize) -> IntParam {
+    choice(name, PROGRESSIONS[0].2[i] as i32, vec!["1", "2", "3", "4", "5", "6", "7"])
+}
+
 fn time(name: &str, default: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Skewed { min: 0.0, max: 2000.0, factor: FloatRange::skew_factor(-1.5) })
         .with_unit(" ms")
@@ -289,6 +303,10 @@ pub enum Link {
 pub const LINKS: [Link; 8] = [Link::Corrupt, Link::Notes, Link::Env, Link::Art, Link::Pitch, Link::Prog, Link::Len, Link::Channel];
 
 impl SeqParams {
+    pub fn chords(&self) -> [&IntParam; CHORDS] {
+        [&self.chord1, &self.chord2, &self.chord3, &self.chord4]
+    }
+
     fn new(seq: &str) -> Self {
         let n = |name: &str| format!("{name} {seq}");
         Self {
@@ -317,6 +335,10 @@ impl SeqParams {
             clock: choice(&n("Clock"), 2, CLOCKS.iter().map(|c| c.0).collect()),
             progression: BoolParam::new(n("Progression"), false),
             preset: choice(&n("Progression Preset"), 0, PROGRESSIONS.iter().map(|p| p.1).collect()),
+            chord1: degree(&n("Chord 1"), 0),
+            chord2: degree(&n("Chord 2"), 1),
+            chord3: degree(&n("Chord 3"), 2),
+            chord4: degree(&n("Chord 4"), 3),
             chord_bars: choice(&n("Bars per Chord"), 0, vec!["1", "2", "4"]),
             evolve: percent(&n("Evolve"), 0.0, 0.0),
             channel: int(&n("MIDI Channel"), 1, 1, 16),
@@ -414,7 +436,7 @@ impl CorruptParams {
             Link::Env => pairs!(env, attack, decay, sustain, release),
             Link::Art => pairs!(articulation, glide),
             Link::Pitch => pairs!(scale, key, octave, quantize, clock),
-            Link::Prog => pairs!(progression, preset, chord_bars, evolve),
+            Link::Prog => pairs!(progression, preset, chord1, chord2, chord3, chord4, chord_bars, evolve),
             Link::Len => vec![(self.len_a.as_ptr(), self.len_b.as_ptr())],
             Link::Channel => pairs!(channel),
         }
@@ -462,7 +484,7 @@ impl CorruptParams {
             articulation: ARTICULATIONS[index(&a.articulation, ARTICULATIONS.len())].1,
             glide: int(&a.glide, 0, 127) as u8,
             progression: on(&g.progression).then(|| Progression {
-                preset: index(&g.preset, PROGRESSIONS.len()),
+                chords: g.chords().map(|c| index(c, 7) as u8),
                 bars_per_chord: 1 << index(&g.chord_bars, 3),
                 evolve: float(&g.evolve, 0.0, 1.0),
             }),
@@ -545,7 +567,7 @@ pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2], wit
             shared.history.lock().unwrap_or_else(|e| e.into_inner())[q].capture(s.freeze_bars, bar, &mut clips[q]);
         }
     }
-    let tracks: Vec<_> = (0..2)
+    let mut tracks: Vec<_> = (0..2)
         .filter(|&q| clips[q].beats > 0.0)
         .map(|q| midi_file::Track {
             clip: &clips[q],
@@ -558,6 +580,10 @@ pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2], wit
         .collect();
     if tracks.is_empty() {
         return Err("Nothing to export yet. Play at least one full bar first.".to_string());
+    }
+    // One clip, also for both sequences. The winner leads the shared envelope, as it does live.
+    if seqs == [true, true] && s.winner == 1 {
+        tracks.reverse();
     }
     let bytes = midi_file::write(&tracks, f64::from_bits(shared.beats_per_sec.load(Relaxed)));
 

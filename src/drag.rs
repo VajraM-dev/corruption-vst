@@ -63,8 +63,21 @@ mod win {
     extern "system" {
         pub fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
         pub fn GetCapture() -> *mut c_void;
+        pub fn GetCursorPos(point: *mut [i32; 2]) -> i32;
+        pub fn CreateWindowExW(ex: u32, class: *const u16, text: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: *mut c_void, menu: *mut c_void, module: *mut c_void, param: *mut c_void) -> *mut c_void;
+        pub fn SetLayeredWindowAttributes(hwnd: *mut c_void, key: u32, alpha: u8, flags: u32) -> i32;
+        pub fn SetWindowPos(hwnd: *mut c_void, after: *mut c_void, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
+        pub fn SendMessageW(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> isize;
+        pub fn PeekMessageW(msg: *mut [u64; 8], hwnd: *mut c_void, min: u32, max: u32, remove: u32) -> i32;
+        pub fn DispatchMessageW(msg: *const [u64; 8]) -> isize;
+        pub fn DestroyWindow(hwnd: *mut c_void) -> i32;
         pub fn PostMessageW(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> i32;
         pub fn AttachThreadInput(attach: u32, attach_to: u32, yes: i32) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        pub fn GetStockObject(which: i32) -> *mut c_void;
     }
 
     #[link(name = "ole32")]
@@ -124,6 +137,42 @@ impl Drop for InputGuard {
     }
 }
 
+/// Shows the clip's name beside the pointer until the drag ends: many hosts leave the pointer unchanged, as if nothing were dragged.
+#[cfg(target_os = "windows")]
+fn follow_pointer(name: &str) {
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (class, text) = (wide("STATIC"), wide(name));
+    let null = std::ptr::null_mut();
+    // Topmost, tool window, layered, no activation, and transparent to the mouse, so the host below gets the drop.
+    const EX: u32 = 0x8 | 0x80 | 0x8_0000 | 0x0800_0000 | 0x20;
+    // Popup, visible, border, text centred both ways.
+    const STYLE: u32 = 0x8000_0000 | 0x1000_0000 | 0x80_0000 | 0x1 | 0x200;
+    // SAFETY: plain Win32 calls; the window belongs to this thread and the strings outlive its creation.
+    unsafe {
+        let mut at = [0i32; 2];
+        win::GetCursorPos(&mut at);
+        let hwnd = win::CreateWindowExW(EX, class.as_ptr(), text.as_ptr(), STYLE, at[0] + 18, at[1] + 18, 8 * name.len() as i32 + 24, 26, null, null, null, null);
+        if hwnd.is_null() {
+            return;
+        }
+        win::SetLayeredWindowAttributes(hwnd, 0, 235, 2);
+        // WM_SETFONT with the default GUI font.
+        win::SendMessageW(hwnd, 0x30, win::GetStockObject(17) as usize, 1);
+        let mut msg = [0u64; 8];
+        while DRAGGING.load(Ordering::Acquire) {
+            while win::PeekMessageW(&mut msg, null, 0, 0, 1) != 0 {
+                win::DispatchMessageW(&msg);
+            }
+            if win::GetCursorPos(&mut at) != 0 {
+                // No resize, no reorder, no activation.
+                win::SetWindowPos(hwnd, null, at[0] + 18, at[1] + 18, 0, 0, 0x1 | 0x4 | 0x10);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        win::DestroyWindow(hwnd);
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn drag_on_thread(path: PathBuf, parent: usize, gui_tid: u32) -> Result<(), String> {
     let hr = unsafe { win::OleInitialize(std::ptr::null_mut()) };
@@ -177,6 +226,9 @@ pub fn start(path: &Path, parent: usize) -> Result<(), String> {
     unsafe { win::GetModuleHandleExW(1 | 4, start as *const std::ffi::c_void, &mut module) };
     // The drag swallows the button release, and baseview would keep the mouse captured: send it one afterwards.
     let captured = unsafe { win::GetCapture() } as usize;
+    let label = path.file_stem().map(|n| n.to_string_lossy().trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ').to_string()).unwrap_or_default();
+    // Only decoration: the drag works without it.
+    let _ = std::thread::Builder::new().name("corruption-drag-label".to_string()).spawn(move || follow_pointer(&label));
     // DoDragDrop runs a modal loop that would re-enter baseview's borrowed window procedure.
     let spawned = std::thread::Builder::new().name("corruption-file-drag".to_string()).spawn(move || {
         let _active = active;

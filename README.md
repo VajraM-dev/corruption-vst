@@ -31,6 +31,7 @@ Each sequence has its own MIDI channel. Ableton Live merges a plugin's MIDI chan
 | --- | --- |
 | SEQ A / SEQ B tabs | Choose which sequence the panels edit. |
 | LINK (per panel) | On: both sequences use the same values for that panel. Off: each sequence keeps its own. |
+| LINK ALL | Links everything, FREEZE included: A and B change and freeze together. Press again to separate them. |
 | CORRUPT | How much the sequence's patterns mutate. Scales every mutation chance. |
 | PITCH, GATE, VELOCITY, TIMING | Chance that a step's pitch, gate, velocity, or timing changes per cycle, scaled by CORRUPT. |
 | DENSITY | How many notes play. 100% plays the pattern as drawn. |
@@ -44,10 +45,10 @@ Each sequence has its own MIDI channel. Ableton Live merges a plugin's MIDI chan
 | CLOCK | Step clock: 1/4, 1/8, 1/16, 1/32, 1/8T. |
 | STEPS | Loop length per sequence, 1-16 steps. |
 | MUTE | Silences a sequence. |
-| PROGRESSION | Moves the pattern through chord progressions for TECHNO, HOUSE, DRUM AND BASS, or TRANCE. BARS sets bars per chord. EVOLVE sets the chance a chord changes each time round. |
+| PROGRESSION | Moves the pattern through four chords of the scale. Pick a genre (techno, house, drum and bass, trance) and a preset, or choose each chord yourself. BARS sets the bars per chord; EVOLVE is the chance that a chord changes each time round. |
 | OVERLAP | How the sequences share notes: OFF, PRIORITY, XOR, ALTERNATE, FILL, or SHIFT. WINNER picks which sequence wins a clash. |
 | FREEZE | Loops the last 1/2/4/8 bars of a sequence. Everything in a frozen sequence is locked until unfrozen. Freezing one sequence turns links off. |
-| MIDI CHANNEL | Output MIDI channel per sequence, 1-16. |
+| MIDI CHANNEL | Output MIDI channel per sequence, 1-16. BOTH gives one clip with both sequences combined. |
 | DRAG MIDI / EXPORT | Drag a MIDI clip out on Windows and macOS. On Linux use EXPORT to save a MIDI file. |
 | PATTERNS 1-8 | Click to select and recall a slot; Shift+click to store the current pattern and settings. |
 | SAVE | Stores the current pattern and settings in the selected slot. |

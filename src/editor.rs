@@ -1,5 +1,5 @@
-use crate::engine::{Overlap, Rng, Step, ARTICULATIONS, CLOCKS, KEYS, LENGTHS, OVERLAPS, PROGRESSIONS, SCALES, STEPS};
-use crate::{CorruptParams, Link, Shared, Slot, LINKS, SLOTS};
+use crate::engine::{chord_name, Overlap, Rng, Step, ARTICULATIONS, CHORDS, CLOCKS, KEYS, LENGTHS, OVERLAPS, PROGRESSIONS, SCALES, STEPS};
+use crate::{CorruptParams, Link, SeqParams, Shared, Slot, LINKS, SLOTS};
 use nih_plug::prelude::{BoolParam, Editor, FloatParam, IntParam, Param, ParamPtr};
 use nih_plug_vizia::assets;
 use nih_plug_vizia::vizia::prelude::*;
@@ -19,7 +19,7 @@ label { color: #e6e6e6; }
 .vdiv { background-color: #383838; }
 .off { opacity: 0.4; }
 .header { width: 1s; height: 45px; child-left: 14px; child-right: 14px; col-between: 8px; }
-.title { font-size: 25.6; font-weight: bold; color: #ffffff; width: auto; height: auto; top: 1s; bottom: 1s; }
+.apptitle { font-size: 25.6; font-weight: bold; color: #ffffff; width: auto; height: auto; top: 1s; bottom: 1s; }
 .version { width: auto; height: 26px; font-size: 11.2; font-weight: bold; color: #a8a8a8; child-top: 1s; child-bottom: 1s; }
 .l { font-size: 11.2; font-weight: bold; color: #a8a8a8; width: auto; height: 26px; child-space: 1s; text-align: left; }
 .clabel { font-size: 11.2; font-weight: bold; color: #a8a8a8; width: auto; height: 13px; }
@@ -48,6 +48,8 @@ button.on { background-color: #e8e8e8; border-color: #ffffff; }
 button.on label { color: #0a0a0a; }
 button:disabled { background-color: #141414; border-color: #333333; }
 button:disabled label { color: #5c5c5c; }
+button.on:disabled { background-color: #8a8a8a; border-color: #8a8a8a; }
+button.on:disabled label { color: #0a0a0a; }
 button.dim label { color: #5c5c5c; }
 .linkbtn { height: 18px; }
 .slot { background-color: #111111; border-color: #333333; }
@@ -75,6 +77,15 @@ button.dim label { color: #5c5c5c; }
 .big-label { font-weight: bold; color: #c8c8c8; }
 .col { height: auto; row-between: 4px; }
 .segrow { width: auto; height: 26px; col-between: 2px; }
+dropdown { child-space: 0px; background-color: #141414; border-width: 0px; border-radius: 0px; }
+dropdown .menubtn { border-radius: 0px; width: 1s; height: 26px; background-color: #141414; border-color: #333333; border-width: 1px; child-left: 6px; child-right: 4px; }
+dropdown .menubtn:hover { background-color: #242424; border-color: #666666; }
+.menutext { width: 1s; height: 1s; child-top: 1s; child-bottom: 1s; font-size: 11.2; font-weight: bold; color: #f2f2f2; }
+.menuarrow { width: 10px; height: 1s; child-top: 1s; child-bottom: 1s; font-size: 11.2; color: #a8a8a8; }
+dropdown popup { border-radius: 0px; child-space: 0px; width: auto; min-width: 100%; height: auto; background-color: #141414; border-color: #a0a0a0; border-width: 1px; }
+.menuitem { width: 1s; min-width: auto; height: 22px; child-left: 8px; child-right: 8px; child-top: 1s; child-bottom: 1s; font-size: 11.2; font-weight: bold; color: #d8d8d8; background-color: #141414; }
+.menuitem:hover { background-color: #e8e8e8; color: #0a0a0a; }
+.miditile:hover { background-color: #383838; border-color: #ffffff; }
 .selval { width: 1s; height: 26px; child-space: 1s; text-align: center; font-size: 11.2; font-weight: bold; color: #f2f2f2; }
 .gridcol { width: 1s; height: 54px; row-between: 2px; }
 .row { width: 1s; height: 42px; child-left: 14px; child-right: 14px; child-top: 8px; child-bottom: 8px; col-between: 8px; }
@@ -467,7 +478,7 @@ fn stretch(cx: &mut Context) {
 
 fn header(cx: &mut Context) {
     HStack::new(cx, |cx| {
-        Label::new(cx, "CORRUPTION").class("title");
+        Label::new(cx, "CORRUPTION").class("apptitle");
         stretch(cx);
         Label::new(cx, concat!("v", env!("CARGO_PKG_VERSION"))).class("version").top(Stretch(1.0)).bottom(Stretch(1.0));
     })
@@ -622,7 +633,21 @@ fn tabs_row(cx: &mut Context, edit: usize, frozen: [bool; 2]) {
         if frozen[edit] {
             Label::new(cx, "FROZEN").class("frozen-tag").on_over(hint(HELP));
         }
-        Label::new(cx, "LINKED PANELS CHANGE BOTH").class("l").on_over(hint(HELP));
+        stretch(cx);
+        Label::new(
+            cx,
+            Ui::params.map(|p| {
+                let on = LINKS.iter().filter(|l| p.link(**l).value()).count() + p.link_freeze.value() as usize;
+                match on {
+                    0 => "A AND B ARE SEPARATE".to_string(),
+                    n if n == LINKS.len() + 1 => "A AND B CHANGE AND FREEZE TOGETHER".to_string(),
+                    _ => format!("PARTLY LINKED, FREEZE {}", if p.link_freeze.value() { "TOGETHER" } else { "SEPARATE" }),
+                }
+            }),
+        )
+        .class("l")
+        .on_over(hint(HELP));
+        link_all_button(cx);
     })
     .class("tabsrow");
 }
@@ -749,6 +774,87 @@ fn link_button<'a>(cx: &'a mut Context, link: Link) -> Handle<'a, Button> {
     .on_over(hint("On: A and B change together. Off: each keeps its own settings."))
 }
 
+/// A drop-down list. The options are read when it opens.
+fn menu(
+    cx: &mut Context,
+    width: f32,
+    text: impl Lens<Target = String>,
+    help: &'static str,
+    scope: Scope,
+    options: impl Fn(&CorruptParams) -> Vec<String> + 'static,
+    pick: impl Fn(&mut EventContext, &CorruptParams, usize) + Copy + Send + Sync + 'static,
+) {
+    Dropdown::new(
+        cx,
+        move |cx| {
+            HStack::new(cx, move |cx| {
+                Label::new(cx, text).class("menutext").hoverable(false);
+                Label::new(cx, "▾").class("menuarrow").hoverable(false);
+            })
+            .class("menubtn")
+        },
+        move |cx| {
+            let params = Ui::params.get(cx);
+            for (i, name) in options(&params).into_iter().enumerate() {
+                Label::new(cx, &name).class("menuitem").on_press(move |cx| {
+                    let params = Ui::params.get(cx);
+                    if !is_locked(&params, scope) {
+                        pick(cx, &params, i);
+                    }
+                    cx.emit(PopupEvent::Close);
+                });
+            }
+        },
+    )
+    .width(Pixels(width))
+    .height(Pixels(26.0))
+    .disabled(Ui::params.map(move |p| is_locked(p, scope)))
+    .on_over(hint(help));
+}
+
+/// A preset as it sounds in the chosen scale.
+fn chord_names(scale: usize, chords: [u8; CHORDS]) -> String {
+    chords.map(|d| chord_name(scale, d)).join(" - ")
+}
+
+/// Fills in the chords of a preset and switches the progression on.
+fn choose_preset(cx: &mut EventContext, p: &SeqParams, i: usize) {
+    set_param(cx, &p.preset, i as i32);
+    for (chord, degree) in p.chords().into_iter().zip(PROGRESSIONS[i].2) {
+        set_param(cx, chord, degree as i32);
+    }
+    set_param(cx, &p.progression, true);
+}
+
+fn all_linked(p: &CorruptParams) -> bool {
+    p.link_freeze.value() && LINKS.iter().all(|l| p.link(*l).value())
+}
+
+/// One switch for every link, FREEZE included.
+fn link_all_button(cx: &mut Context) {
+    Button::new(
+        cx,
+        |cx| {
+            let params = Ui::params.get(cx);
+            if is_locked(&params, Scope::Any) {
+                return;
+            }
+            let on = !all_linked(&params);
+            for link in LINKS.into_iter().filter(|l| params.link(*l).value() != on) {
+                toggle_link(cx, &params, link);
+            }
+            set_param(cx, &params.link_freeze, on);
+        },
+        |cx| Label::new(cx, "LINK ALL"),
+    )
+    .class("btn")
+    .width(Pixels(76.0))
+    .height(Pixels(26.0))
+    .toggle_class("on", Ui::params.map(|p| all_linked(p)))
+    .disabled(Ui::params.map(|p| is_locked(p, Scope::Any)))
+    .on_over(hint("On: A and B share every setting, and FREEZE freezes both. Off: A and B are fully separate."));
+}
+
 fn freeze_link_button(cx: &mut Context) {
     let locked = Ui::params.map(|p| is_locked(p, Scope::Any));
     Button::new(
@@ -761,18 +867,18 @@ fn freeze_link_button(cx: &mut Context) {
             let on = !params.link_freeze.value();
             set_param(cx, &params.link_freeze, on);
         },
-        |cx| Label::new(cx, "LINK"),
+        |cx| Label::new(cx, "LINK FREEZE"),
     )
     .class("btn")
     .class("linkbtn")
-    .width(Pixels(42.0))
+    .width(Pixels(86.0))
     .height(Pixels(18.0))
     .top(Stretch(1.0))
     .bottom(Stretch(1.0))
     .toggle_class("on", Ui::params.map(|p| p.link_freeze.value()))
     .toggle_class("off", Ui::params.map(|p| is_locked(p, Scope::Any)))
     .disabled(locked)
-    .on_over(hint("On: FREEZE works on both sequences together."));
+    .on_over(hint("On: freezing one sequence freezes the other too. Off: each is frozen alone."));
 }
 
 fn knob<P, F>(
@@ -948,7 +1054,6 @@ fn panel_corruption_notes(cx: &mut Context, edit: usize) {
 
 fn notes_length_column(cx: &mut Context, q: usize) {
     let scope = Scope::Panel { edit: q, link: Link::Notes };
-    let sync_get = int_getter(move |p: &CorruptParams| &p.source(q, Link::Notes).len_sync);
     let locked = Ui::params.map(move |p| is_locked(p, scope));
     VStack::new(cx, |cx| {
         Label::new(cx, "LENGTH").class("clabel").on_over(hint("FREE: percent of a step. SYNC: locked to tempo."));
@@ -999,21 +1104,15 @@ fn notes_length_column(cx: &mut Context, q: usize) {
         let is_sync = Ui::params.map(move |p| p.source(q, Link::Notes).len_sync.value() > 0);
         Binding::new(cx, is_sync, move |cx, sync| {
             if sync.get(cx) {
-                let locked = Ui::params.map(move |p| is_locked(p, scope));
-                HStack::new(cx, |cx| {
-                    int_step_button(cx, sync_get, -1, 1, LENGTHS.len() as i32 - 1, 22.0, "Note length locked to tempo.", scope);
-                    Label::new(cx, Ui::params.map(move |p| {
-                        let i = p.source(q, Link::Notes).len_sync.value().clamp(1, LENGTHS.len() as i32 - 1) as usize;
-                        LENGTHS[i].0.to_string()
-                    }))
-                    .class("val");
-                    int_step_button(cx, sync_get, 1, 1, LENGTHS.len() as i32 - 1, 22.0, "Note length locked to tempo.", scope);
-                })
-                .class("pm")
-                .width(Pixels(94.0))
-                .height(Pixels(26.0))
-                .disabled(locked)
-                .on_over(hint("Note length locked to tempo."));
+                menu(
+                    cx,
+                    94.0,
+                    Ui::params.map(move |p| LENGTHS[p.source(q, Link::Notes).len_sync.value().clamp(1, LENGTHS.len() as i32 - 1) as usize].0.to_string()),
+                    "Note length locked to tempo.",
+                    scope,
+                    |_| LENGTHS[1..].iter().map(|l| l.0.to_string()).collect(),
+                    move |cx, p, i| set_param(cx, &p.source(q, Link::Notes).len_sync, i as i32 + 1),
+                );
             }
         });
     })
@@ -1155,8 +1254,8 @@ fn panel_env_art_overlap(cx: &mut Context, edit: usize) {
                     const HELP: [&str; 4] = [
                         "Notes play at their set length.",
                         "Notes are cut to half length.",
-                        "Notes overlap slightly. Set the synth to mono or legato.",
-                        "Portamento: sends CC65 and CC5. Not every synth responds.",
+                        "Each note holds until just after the next one starts. Clearest on a mono synth.",
+                        "Legato plus portamento (CC65, CC5). Needs a mono synth with glide; many need it switched on there.",
                     ];
                     for pair in [0usize, 2] {
                         HStack::new(cx, |cx| {
@@ -1181,7 +1280,11 @@ fn panel_env_art_overlap(cx: &mut Context, edit: usize) {
                 .width(Stretch(1.0))
                 .top(Stretch(1.0))
                 .bottom(Stretch(1.0));
-                let glide_off = Ui::params.map(move |p| p.source(q, Link::Art).articulation.value() != 3);
+                // Only GLIDE has a time: the knob appears with it.
+                Binding::new(cx, Ui::params.map(move |p| p.source(q, Link::Art).articulation.value() == 3), move |cx, gliding| {
+                if !gliding.get(cx) {
+                    return;
+                }
                 VStack::new(cx, |cx| {
                     knob(
                         cx,
@@ -1198,8 +1301,8 @@ fn panel_env_art_overlap(cx: &mut Context, edit: usize) {
                 .width(Pixels(58.0))
                 .height(Auto)
                 .top(Stretch(1.0))
-                .bottom(Stretch(1.0))
-                .toggle_class("off", glide_off);
+                .bottom(Stretch(1.0));
+                });
             })
             .class("panelbody")
             .col_between(Pixels(8.0));
@@ -1330,6 +1433,22 @@ fn pitch_row(cx: &mut Context, edit: usize) {
         })
         .class("segrow")
         .col_between(Pixels(2.0));
+        Label::new(cx, "OCTAVE").class("l").on_over(hint("Root octave. Moves the whole sequence."));
+        HStack::new(cx, |cx| {
+            for (i, name) in ["0", "1", "2", "3", "4", "5"].iter().enumerate() {
+                int_choice_button(
+                    cx,
+                    move |p: &CorruptParams| &p.source(q, Link::Pitch).octave,
+                    i as i32,
+                    name,
+                    Units::Pixels(18.0),
+                    "Root octave. Moves the whole sequence.",
+                    scope,
+                );
+            }
+        })
+        .class("segrow")
+        .col_between(Pixels(2.0));
         stretch(cx);
         link_button(cx, Link::Pitch);
     })
@@ -1342,22 +1461,6 @@ fn progression_row(cx: &mut Context, edit: usize) {
     let pitch = Scope::Panel { edit, link: Link::Pitch };
     let prog = Scope::Panel { edit, link: Link::Prog };
     HStack::new(cx, |cx| {
-        Label::new(cx, "OCTAVE").class("l").on_over(hint("Root octave. Moves the whole sequence."));
-        HStack::new(cx, |cx| {
-            for (i, name) in ["0", "1", "2", "3", "4", "5"].iter().enumerate() {
-                int_choice_button(
-                    cx,
-                    move |p: &CorruptParams| &p.source(q, Link::Pitch).octave,
-                    i as i32,
-                    name,
-                    Units::Pixels(18.0),
-                    "Root octave. Moves the whole sequence.",
-                    pitch,
-                );
-            }
-        })
-        .class("segrow")
-        .col_between(Pixels(2.0));
         Label::new(cx, "CLOCK").class("l").on_over(hint("Length of one step."));
         HStack::new(cx, |cx| {
             for idx in [0usize, 1, 4, 2, 3] {
@@ -1385,112 +1488,46 @@ fn progression_row(cx: &mut Context, edit: usize) {
             prog,
         );
 
-        let mut genres: Vec<&'static str> = Vec::new();
-        for (genre, _, _) in PROGRESSIONS {
-            if !genres.contains(&genre) {
-                genres.push(genre);
-            }
+        const GENRES: [&str; 4] = ["TECHNO", "HOUSE", "DNB", "TRANCE"];
+        let preset = move |p: &CorruptParams| p.source(q, Link::Prog).preset.value().clamp(0, PROGRESSIONS.len() as i32 - 1) as usize;
+        let of_genre = |genre: &str| -> Vec<usize> { (0..PROGRESSIONS.len()).filter(|&i| PROGRESSIONS[i].0 == genre).collect() };
+        menu(
+            cx,
+            88.0,
+            Ui::params.map(move |p| PROGRESSIONS[preset(p)].0.to_string()),
+            "Genre of the presets. Choosing one switches the progression on.",
+            prog,
+            |_| GENRES.map(str::to_string).to_vec(),
+            move |cx, p, i| choose_preset(cx, p.source(q, Link::Prog), of_genre(GENRES[i])[0]),
+        );
+        menu(
+            cx,
+            148.0,
+            Ui::params.map(move |p| {
+                let chords = PROGRESSIONS[preset(p)].2;
+                let same = p.source(q, Link::Prog).chords().map(|c| c.value() as u8) == chords;
+                if same { chord_names(p.settings().seq[q].scale, chords) } else { "CUSTOM".to_string() }
+            }),
+            "Classic progressions of this genre. Change any chord on the right to make your own.",
+            prog,
+            move |p| of_genre(PROGRESSIONS[preset(p)].0).into_iter().map(|i| chord_names(p.settings().seq[q].scale, PROGRESSIONS[i].2)).collect(),
+            move |cx, p, i| choose_preset(cx, p.source(q, Link::Prog), of_genre(PROGRESSIONS[preset(p)].0)[i]),
+        );
+        for n in 0..CHORDS {
+            menu(
+                cx,
+                48.0,
+                Ui::params.map(move |p| chord_name(p.settings().seq[q].scale, p.source(q, Link::Prog).chords()[n].value() as u8)),
+                "This chord of the progression. Upper case is major, lower case minor.",
+                prog,
+                move |p| (0..7).map(|d| chord_name(p.settings().seq[q].scale, d)).collect(),
+                move |cx, p, i| {
+                    let source = p.source(q, Link::Prog);
+                    set_param(cx, source.chords()[n], i as i32);
+                    set_param(cx, &source.progression, true);
+                },
+            );
         }
-        HStack::new(cx, |cx| {
-            for genre in genres {
-                let locked = Ui::params.map(move |p| is_locked(p, prog));
-                Button::new(
-                    cx,
-                    move |cx| {
-                        let params = Ui::params.get(cx);
-                        if is_locked(&params, prog) {
-                            return;
-                        }
-                        let p = &params.source(q, Link::Prog).preset;
-                        if let Some(i) = PROGRESSIONS.iter().position(|pr| pr.0 == genre) {
-                            if p.value() != i as i32 {
-                                set_param(cx, p, i as i32);
-                            }
-                        }
-                    },
-                    move |cx| Label::new(cx, genre),
-                )
-                .class("btn")
-                .width(Pixels(match genre { "HOUSE" => 42.0, "DNB" => 30.0, _ => 46.0 }))
-                .height(Pixels(26.0))
-                .toggle_class("on", Ui::params.map(move |p| {
-                    let i = p.source(q, Link::Prog).preset.value().clamp(0, PROGRESSIONS.len() as i32 - 1) as usize;
-                    PROGRESSIONS[i].0 == genre
-                }))
-                .disabled(locked)
-                .on_over(hint("Genre of the presets."));
-            }
-        })
-        .class("segrow")
-        .col_between(Pixels(2.0));
-
-        HStack::new(cx, |cx| {
-            let locked = Ui::params.map(move |p| is_locked(p, prog));
-            Button::new(
-                cx,
-                move |cx| {
-                    let params = Ui::params.get(cx);
-                    if is_locked(&params, prog) {
-                        return;
-                    }
-                    let p = &params.source(q, Link::Prog).preset;
-                    let cur = p.value().clamp(0, PROGRESSIONS.len() as i32 - 1) as usize;
-                    let genre = PROGRESSIONS[cur].0;
-                    let same: Vec<i32> = (0..PROGRESSIONS.len()).filter(|&i| PROGRESSIONS[i].0 == genre).map(|i| i as i32).collect();
-                    if same.is_empty() {
-                        return;
-                    }
-                    let pos = same.iter().position(|&i| i as usize == cur).unwrap_or(0);
-                    let next = same[(pos + same.len() - 1) % same.len()];
-                    if next as usize != cur {
-                        set_param(cx, p, next);
-                    }
-                },
-                |cx| Label::new(cx, "-"),
-            )
-            .class("btn")
-            .width(Pixels(18.0))
-            .height(Pixels(26.0))
-            .disabled(locked)
-            .on_over(hint("Classic progressions of this genre."));
-            Label::new(cx, Ui::params.map(move |p| {
-                let i = p.source(q, Link::Prog).preset.value().clamp(0, PROGRESSIONS.len() as i32 - 1) as usize;
-                PROGRESSIONS[i].1.to_string()
-            }))
-            .class("selval");
-            let locked = Ui::params.map(move |p| is_locked(p, prog));
-            Button::new(
-                cx,
-                move |cx| {
-                    let params = Ui::params.get(cx);
-                    if is_locked(&params, prog) {
-                        return;
-                    }
-                    let p = &params.source(q, Link::Prog).preset;
-                    let cur = p.value().clamp(0, PROGRESSIONS.len() as i32 - 1) as usize;
-                    let genre = PROGRESSIONS[cur].0;
-                    let same: Vec<i32> = (0..PROGRESSIONS.len()).filter(|&i| PROGRESSIONS[i].0 == genre).map(|i| i as i32).collect();
-                    if same.is_empty() {
-                        return;
-                    }
-                    let pos = same.iter().position(|&i| i as usize == cur).unwrap_or(0);
-                    let next = same[(pos + 1) % same.len()];
-                    if next as usize != cur {
-                        set_param(cx, p, next);
-                    }
-                },
-                |cx| Label::new(cx, "+"),
-            )
-            .class("btn")
-            .width(Pixels(18.0))
-            .height(Pixels(26.0))
-            .disabled(locked)
-            .on_over(hint("Classic progressions of this genre."));
-        })
-        .class("pm")
-        .width(Pixels(150.0))
-        .height(Pixels(26.0))
-        .on_over(hint("Classic progressions of this genre."));
 
         Label::new(cx, "BARS").class("l").on_over(hint("Bars per chord."));
         HStack::new(cx, |cx| {
@@ -1666,6 +1703,8 @@ impl View for MidiTile {
                         Ok(path) => {
                             if let Err(e) = crate::drag::start(&path, self.shared.parent.load(Relaxed)) {
                                 cx.emit(UiEvent::Say(e.to_string()));
+                            } else {
+                                cx.emit(UiEvent::Say("Dragging the MIDI clip. Drop it on a MIDI track.".to_string()));
                             }
                         }
                         Err(e) => cx.emit(UiEvent::Say(e)),
