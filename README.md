@@ -37,7 +37,6 @@ Each sequence has its own MIDI channel. Ableton Live merges a plugin's MIDI chan
 | DENSITY | How many notes play. 100% plays the pattern as drawn. |
 | VEL MIN, VEL MAX | Lowest and highest velocity used by the sequence. |
 | LENGTH | Note length. FREE uses percent of a step. Synced modes run from 1/2 to 1/64. |
-| ENVELOPE | ADSR volume envelope sent as CC11. The synth must respond to CC11. |
 | ARTICULATION | NORMAL, STACCATO, LEGATO, or GLIDE. Glide sends CC65 and CC5 portamento. |
 | SNAP, SCALE, ROOT | Pitch snapping to the chosen scale and root. |
 | ROOT OCTAVE | Shifts the whole sequence by octaves. |

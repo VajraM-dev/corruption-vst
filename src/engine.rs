@@ -242,37 +242,6 @@ pub enum Articulation {
 pub const ARTICULATIONS: [(&str, Articulation); 4] =
     [("NORMAL", Articulation::Normal), ("STACCATO", Articulation::Staccato), ("LEGATO", Articulation::Legato), ("GLIDE", Articulation::Glide)];
 
-/// Volume envelope. Times in seconds, sustain 0..1.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Env {
-    pub attack: f64,
-    pub decay: f64,
-    pub sustain: f64,
-    pub release: f64,
-}
-
-impl Env {
-    /// Level 0..1 at a time after the note start; the release follows after gate seconds.
-    pub fn level(&self, since_on: f64, gate: f64) -> f64 {
-        let held = |t: f64| {
-            if t < self.attack {
-                t / self.attack
-            } else if t - self.attack < self.decay {
-                1.0 - (1.0 - self.sustain) * (t - self.attack) / self.decay
-            } else {
-                self.sustain
-            }
-        };
-        if since_on <= gate {
-            held(since_on)
-        } else if since_on - gate < self.release {
-            held(gate) * (1.0 - (since_on - gate) / self.release)
-        } else {
-            0.0
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Progression {
     /// Scale degree of each chord, 0..=6.
@@ -305,7 +274,6 @@ pub struct SeqSettings {
     pub density: f32,
     pub vel_min: u8,
     pub vel_max: u8,
-    pub env: Option<Env>,
     pub articulation: Articulation,
     /// Portamento time, 0..=127.
     pub glide: u8,
@@ -366,7 +334,7 @@ impl SeqSettings {
         (lo + (stored as f32 - 1.0) * (hi - lo) / 126.0).round().clamp(1.0, 127.0) as u8
     }
 
-    /// Sounding length in beats, without the envelope's release.
+    /// Sounding length in beats.
     fn gate(&self) -> f64 {
         let step = 1.0 / self.steps_per_beat;
         let len = self.synced.unwrap_or(self.note_len * step);
@@ -549,8 +517,6 @@ struct Held {
     pitch: u8,
     channel: u8,
     start: f64,
-    /// End of the note itself; the release may keep it sounding until off.
-    gate_end: f64,
     off: f64,
 }
 
@@ -561,7 +527,6 @@ struct Voice {
     held: Option<Held>,
     /// The previous note of a slur, overlapping for a moment.
     tail: Option<Held>,
-    env_on: f64,
     /// Until here the current step counts as having a note (FILL).
     busy: f64,
     chord_at: Option<i64>,
@@ -572,7 +537,6 @@ struct Voice {
 
 #[derive(Default, Clone, Copy)]
 struct Sent {
-    volume: Option<u8>,
     glide: Option<bool>,
     time: Option<u8>,
 }
@@ -708,7 +672,7 @@ impl Player {
         let s = &self.lock_frozen(s);
         if !b.playing {
             self.silence(0, out);
-            self.volume_up(0, out);
+            self.glide_off(0, out);
             self.reset();
             return self.freeze(b, s);
         }
@@ -766,8 +730,6 @@ impl Player {
         // From the last sample: a wrap exactly at the block end must show up as a jump in the next block.
         self.expected = Some(beat_at(b.samples.saturating_sub(1)).0 + b.beats_per_sample);
         let mut wraps = 0;
-        // At most 128 envelope updates per block: the host wrapper queues 512 events without allocating.
-        let cc_every = 64.max(b.samples / 128);
 
         for sample in 0..b.samples {
             let (beat, wrap) = beat_at(sample);
@@ -853,8 +815,8 @@ impl Player {
             if due[0].is_some() || due[1].is_some() {
                 self.mute_loser(&mut due, s, sample, out);
                 self.start(due, s, sample, b.beats_per_sec, out);
-            } else if sample % cc_every == 0 {
-                self.controllers(s, sample, b.beats_per_sec, out);
+            } else if sample % 64 == 0 {
+                self.controllers(s, sample, out);
             }
         }
         captured
@@ -993,7 +955,7 @@ impl Player {
             due[l] = None;
             self.voices[l].pending = None;
             self.release(l, sample, out);
-        } else if self.voices[w].held.is_some_and(|h| self.now < if s.overlap == Overlap::Priority { h.off } else { h.gate_end }) {
+        } else if self.voices[w].held.is_some_and(|h| self.now < h.off) {
             due[l] = None;
         }
     }
@@ -1027,16 +989,15 @@ impl Player {
         }
         for q in 0..2 {
             let Some(n) = notes[q] else { continue };
-            let (seq, begin) = (&s.seq[q], n.at + n.late);
+            let seq = &s.seq[q];
             self.release_tail(q, sample, out);
-            let slur = seq.slurred() && self.voices[q].held.is_some_and(|h| h.pitch != n.pitch && h.channel == seq.channel && self.now < h.gate_end);
+            let slur = seq.slurred() && self.voices[q].held.is_some_and(|h| h.pitch != n.pitch && h.channel == seq.channel && self.now < h.off);
             if slur {
                 let end = self.now + 0.01 * beats_per_sec;
                 self.shorten(q, end);
                 self.voices[q].tail = self.voices[q].held.take().map(|h| Held { off: end, ..h });
             } else {
                 self.release(q, sample, out);
-                self.voices[q].env_on = begin;
             }
         }
         for q in 0..2 {
@@ -1047,13 +1008,11 @@ impl Player {
                 // Another voice holds this key: hand it over, or its note-off would cut this one.
                 self.release_key(n.pitch, seq.channel, sample, out);
             }
-            let gate_end = begin + n.len;
-            let release = seq.env.map_or(0.0, |e| e.release * beats_per_sec);
-            self.voices[q].held = Some(Held { pitch: n.pitch, channel: seq.channel, start: begin, gate_end, off: gate_end + release });
+            self.voices[q].held = Some(Held { pitch: n.pitch, channel: seq.channel, start: begin, off: begin + n.len });
             self.history[q].push(n);
         }
-        // The volume must be right before the note starts.
-        self.controllers(s, sample, beats_per_sec, out);
+        // Portamento must be set before the note starts.
+        self.controllers(s, sample, out);
         for q in 0..2 {
             if let Some(n) = notes[q].filter(|_| !(shared && q == 1)) {
                 out(Out::Note(Note { sample, on: true, pitch: n.pitch, vel: n.vel, channel: s.seq[q].channel }));
@@ -1061,9 +1020,9 @@ impl Player {
         }
     }
 
-    /// Sends volume (CC11) and portamento (CC65, CC5) where they changed.
-    fn controllers(&mut self, s: &Settings, sample: u32, beats_per_sec: f64, out: &mut impl FnMut(Out)) {
-        // On a shared channel a frozen sequence leads while it sounds, else the winner.
+    /// Sends portamento (CC65, CC5) where it changed.
+    fn controllers(&mut self, s: &Settings, sample: u32, out: &mut impl FnMut(Out)) {
+        // On a shared channel a frozen sequence leads, else the winner.
         let first = match s.frozen() {
             [true, false] => 0,
             [false, true] => 1,
@@ -1072,46 +1031,28 @@ impl Player {
         let order = [first, 1 - first];
         for channel in 0..16u8 {
             let on = || order.into_iter().filter(|&q| s.seq[q].channel == channel);
-            let sent = self.sent[channel as usize];
-            let mut volume = sent.volume.map(|_| 127);
-            if on().any(|q| s.seq[q].env.is_some()) {
-                volume = on().find_map(|q| {
-                    let (v, h) = (&self.voices[q], self.voices[q].held?);
-                    let Some(env) = s.seq[q].env else { return Some(127) };
-                    let level = env.level((self.now - v.env_on).max(0.0) / beats_per_sec, (h.gate_end - v.env_on) / beats_per_sec);
-                    Some((level * 127.0).round() as u8)
-                });
-            }
             // Glide would change how a frozen sequence sounds: only its own setting counts.
             let owner = on().next().filter(|&q| s.seq[q].frozen);
             let glide = owner.or_else(|| on().find(|&q| s.seq[q].articulation == Articulation::Glide));
             let glide = glide.filter(|&q| s.seq[q].articulation == Articulation::Glide).map(|q| s.seq[q].glide);
             let mut cc = |cc, value| out(Out::Cc { sample, channel, cc, value });
-            let next = &mut self.sent[channel as usize];
-            if volume.is_some() && volume != sent.volume {
-                cc(11, volume.unwrap());
-                next.volume = volume;
-            }
-            if glide.is_some() && glide != sent.time {
-                cc(5, glide.unwrap());
-                next.time = glide;
+            let sent = &mut self.sent[channel as usize];
+            if let Some(time) = glide.filter(|_| glide != sent.time) {
+                cc(5, time);
+                sent.time = glide;
             }
             if glide.is_some() != sent.glide.unwrap_or(false) {
                 cc(65, if glide.is_some() { 127 } else { 0 });
-                next.glide = Some(glide.is_some());
+                sent.glide = Some(glide.is_some());
             }
         }
     }
 
-    /// Stopped: leave every channel at full volume, and send portamento again on the next start.
-    fn volume_up(&mut self, sample: u32, out: &mut impl FnMut(Out)) {
+    /// Stopped: switch portamento off, and send it again on the next start.
+    fn glide_off(&mut self, sample: u32, out: &mut impl FnMut(Out)) {
         for (channel, sent) in self.sent.iter_mut().enumerate() {
-            let channel = channel as u8;
-            if sent.volume.is_some_and(|v| v != 127) {
-                out(Out::Cc { sample, channel, cc: 11, value: 127 });
-            }
             if sent.glide == Some(true) {
-                out(Out::Cc { sample, channel, cc: 65, value: 0 });
+                out(Out::Cc { sample, channel: channel as u8, cc: 65, value: 0 });
             }
             *sent = Sent::default();
         }

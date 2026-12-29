@@ -1,5 +1,5 @@
 //! Standard MIDI file export: 960 ticks per quarter, no tempo or time signature.
-use crate::engine::{Clip, Env};
+use crate::engine::Clip;
 
 const PPQ: f64 = 960.0;
 const DIVISION: u16 = 960;
@@ -7,10 +7,7 @@ const DIVISION: u16 = 960;
 pub struct Track<'a> {
     pub clip: &'a Clip,
     pub channel: u8,
-    pub env: Option<Env>,
     pub glide: Option<u8>,
-    /// Legato or glide: notes overlap and share one envelope.
-    pub slur: bool,
 }
 
 enum EventKind {
@@ -39,24 +36,20 @@ struct Event {
 #[derive(Clone, Copy)]
 struct Note {
     start: u64,
-    gate_end: u64,
     off: u64,
     pitch: u8,
     vel: u8,
-    /// Where the envelope of this note began.
-    env_start: u64,
 }
 
 impl Note {
     fn moved(&self, by: u64) -> Self {
-        Self { start: self.start + by, gate_end: self.gate_end + by, off: self.off + by, env_start: self.env_start + by, ..*self }
+        Self { start: self.start + by, off: self.off + by, ..*self }
     }
 }
 
-/// One clip holding all tracks on the channel of the first, so no DAW splits it. The first track leads a shared envelope.
-pub fn write(tracks: &[Track], beats_per_sec: f64) -> Vec<u8> {
-    let bps = if beats_per_sec.is_finite() && beats_per_sec > 0.0 { beats_per_sec } else { 2.0 };
-    let body = body(tracks, bps);
+/// One clip holding all tracks on the channel of the first, so no DAW splits it.
+pub fn write(tracks: &[Track]) -> Vec<u8> {
+    let body = body(tracks);
     let mut out = Vec::new();
     out.extend_from_slice(b"MThd");
     out.extend_from_slice(&6u32.to_be_bytes());
@@ -69,7 +62,7 @@ pub fn write(tracks: &[Track], beats_per_sec: f64) -> Vec<u8> {
     out
 }
 
-fn body(tracks: &[Track], bps: f64) -> Vec<u8> {
+fn body(tracks: &[Track]) -> Vec<u8> {
     let length = |t: &Track| if t.clip.beats.is_finite() && t.clip.beats > 0.0 { (t.clip.beats * PPQ).round().max(1.0) as u64 } else { 0 };
     let end_tick = tracks.iter().map(length).max().unwrap_or(0);
     let channel = tracks.first().map_or(0, |t| t.channel.min(15));
@@ -77,7 +70,7 @@ fn body(tracks: &[Track], bps: f64) -> Vec<u8> {
     let mut parts: Vec<Vec<Note>> = tracks
         .iter()
         .map(|t| {
-            let (own, once) = (length(t), prepare_notes(t, length(t), bps));
+            let (own, once) = (length(t), prepare_notes(t, length(t)));
             let repeats = if own == 0 { 0 } else { end_tick / own };
             (0..repeats).flat_map(|r| once.iter().map(move |n| n.moved(r * own))).collect()
         })
@@ -88,10 +81,6 @@ fn body(tracks: &[Track], bps: f64) -> Vec<u8> {
     if let Some(time) = tracks.iter().find_map(|t| t.glide) {
         push_cc(&mut events, &mut seq, 0, 65, 127);
         push_cc(&mut events, &mut seq, 0, 5, time.min(127));
-    }
-    if end_tick > 0 && tracks.iter().any(|t| t.env.is_some()) {
-        let envs: Vec<_> = tracks.iter().map(|t| t.env).collect();
-        envelope_cc(&envs, &parts, end_tick, bps, &mut events, &mut seq);
     }
     let mut notes: Vec<Note> = parts.drain(..).flatten().collect();
     one_note_per_key(&mut notes);
@@ -138,7 +127,6 @@ fn one_note_per_key(notes: &mut Vec<Note>) {
         let same = a.start == b.start && a.pitch == b.pitch;
         if same {
             a.vel = a.vel.max(b.vel);
-            a.gate_end = a.gate_end.max(b.gate_end);
             a.off = a.off.max(b.off);
         }
         same
@@ -151,19 +139,12 @@ fn one_note_per_key(notes: &mut Vec<Note>) {
     }
 }
 
-fn prepare_notes(track: &Track, end_tick: u64, bps: f64) -> Vec<Note> {
+fn prepare_notes(track: &Track, end_tick: u64) -> Vec<Note> {
     let beats = track.clip.beats;
     let mut notes = Vec::with_capacity(track.clip.notes.len());
     if end_tick == 0 || !(beats.is_finite() && beats > 0.0) {
         return notes;
     }
-    let release_ticks = track.env.map_or(0, |env| {
-        if env.release.is_finite() && env.release > 0.0 {
-            (env.release * bps * PPQ).round() as u64
-        } else {
-            0
-        }
-    });
     for n in track.clip.notes.iter() {
         let raw_start = n.at + n.late;
         let start_beat = if raw_start.is_finite() {
@@ -181,66 +162,16 @@ fn prepare_notes(track: &Track, end_tick: u64, bps: f64) -> Vec<Note> {
         }
         let len = if n.len.is_finite() && n.len > 0.0 { n.len } else { 0.0 };
         let len_ticks = ((len * PPQ).round() as u64).max(1);
-        let gate_end = start_tick.saturating_add(len_ticks).min(end_tick);
+        let off = start_tick.saturating_add(len_ticks).min(end_tick);
         notes.push(Note {
             start: start_tick,
-            gate_end,
-            off: gate_end,
+            off,
             pitch: n.pitch.min(127),
             vel: n.vel.clamp(1, 127),
-            env_start: start_tick,
         });
     }
     one_note_per_key(&mut notes);
-    if track.slur {
-        for i in 1..notes.len() {
-            if notes[i - 1].gate_end > notes[i].start && notes[i - 1].pitch != notes[i].pitch {
-                notes[i].env_start = notes[i - 1].env_start;
-            }
-        }
-    }
-
-    if track.env.is_some() {
-        for i in 0..notes.len() {
-            let start = notes[i].start;
-            let next = notes[i + 1..].iter().find(|n| n.start > start).map(|n| n.start);
-            let mut off = notes[i].gate_end.saturating_add(release_ticks);
-            if let Some(next) = next {
-                // A slurred note is recorded with its overlap.
-                off = if track.slur { off.min(next.max(notes[i].gate_end)) } else { off.min(next) };
-            }
-            notes[i].off = off.min(end_tick);
-        }
-    }
-    one_note_per_key(&mut notes);
     notes
-}
-
-/// The first track with a sounding note sets the volume; one without an envelope plays at full level.
-fn envelope_cc(envs: &[Option<Env>], parts: &[Vec<Note>], end_tick: u64, bps: f64, events: &mut Vec<Event>, seq: &mut usize) {
-    let to_ticks = |secs: f64| (secs * bps * PPQ).round().max(0.0) as u64;
-    let steps = ((end_tick as f64 / PPQ / bps / 0.01).ceil() as u64).min(1_000_000);
-    let mut ticks: Vec<u64> = (0..=steps).map(|i| to_ticks(i as f64 * 0.01)).collect();
-    // Also where an envelope starts or turns, so short notes are not skipped.
-    for (env, notes) in envs.iter().zip(parts) {
-        let attack = to_ticks(env.map_or(0.0, |e| e.attack));
-        ticks.extend(notes.iter().flat_map(|n| [n.start, (n.start + n.gate_end) / 2, n.gate_end, n.env_start + attack, n.off]));
-    }
-    ticks.retain(|t| *t < end_tick);
-    ticks.sort_unstable();
-    ticks.dedup();
-    let mut previous = None;
-    for tick in ticks {
-        let sounding = |notes: &Vec<Note>| notes[..notes.partition_point(|n| n.start <= tick)].last().copied().filter(|n| tick < n.off);
-        let Some((env, note)) = envs.iter().zip(parts).find_map(|(env, notes)| Some((env, sounding(notes)?))) else { continue };
-        let secs = |ticks: u64| ticks as f64 / PPQ / bps;
-        let level = env.map_or(1.0, |e| e.level(secs(tick - note.env_start), secs(note.gate_end - note.env_start)));
-        let value = (level.clamp(0.0, 1.0) * 127.0).round() as u8;
-        if previous != Some(value) {
-            push_cc(events, seq, tick, 11, value);
-            previous = Some(value);
-        }
-    }
 }
 
 fn push_cc(events: &mut Vec<Event>, seq: &mut usize, tick: u64, cc: u8, value: u8) {
@@ -376,16 +307,15 @@ mod tests {
     #[test]
     fn header_and_track_lengths() {
         let a = clip(4.0, vec![]);
-        let one = parse(&write(&[Track { clip: &a, channel: 0, env: None, glide: None, slur: false }], 2.0));
+        let one = parse(&write(&[Track { clip: &a, channel: 0, glide: None }]));
         assert_eq!((one.format, one.ntrks, one.division), (0, 1, 960));
 
         let b = clip(2.0, vec![note(0.0, 0.0, 0.5, 60, 100)]);
         let two = parse(&write(
             &[
-                Track { clip: &a, channel: 0, env: None, glide: None, slur: false },
-                Track { clip: &b, channel: 2, env: None, glide: None, slur: false },
+                Track { clip: &a, channel: 0, glide: None },
+                Track { clip: &b, channel: 2, glide: None },
             ],
-            2.0,
         ));
         // One clip on one channel; the shorter part repeats to the end.
         assert_eq!((two.format, two.ntrks, two.division), (0, 1, 960));
@@ -396,7 +326,7 @@ mod tests {
     #[test]
     fn end_of_track_at_clip_end() {
         let a = clip(4.0, vec![]);
-        let p = parse(&write(&[Track { clip: &a, channel: 0, env: None, glide: None, slur: false }], 2.0));
+        let p = parse(&write(&[Track { clip: &a, channel: 0, glide: None }]));
         assert_eq!(p.tracks[0].last(), Some(&(3840, Ev::End)));
     }
 
@@ -410,7 +340,7 @@ mod tests {
                 note(2.0, 0.0, 0.0, 64, 80),
             ],
         );
-        let p = parse(&write(&[Track { clip: &a, channel: 0, env: None, glide: None, slur: false }], 2.0));
+        let p = parse(&write(&[Track { clip: &a, channel: 0, glide: None }]));
         let t = &p.tracks[0];
         assert!(t.contains(&(3360, Ev::On { ch: 0, pitch: 60, vel: 100 })));
         assert!(t.contains(&(3840, Ev::Off { ch: 0, pitch: 60, vel: 0 })));
@@ -423,7 +353,6 @@ mod tests {
 
     #[test]
     fn equal_tick_order_and_overlap() {
-        let env = Env { attack: 0.0, decay: 0.1, sustain: 0.5, release: 0.0 };
         let a = clip(
             2.0,
             vec![
@@ -431,17 +360,16 @@ mod tests {
                 note(0.5, 0.0, 0.25, 60, 100),
             ],
         );
-        let p = parse(&write(&[Track { clip: &a, channel: 3, env: Some(env), glide: None, slur: false }], 2.0));
-        // The first note is ended before the second same-pitch note starts, and CC is between them.
+        let p = parse(&write(&[Track { clip: &a, channel: 3, glide: Some(60) }]));
+        // The first note is ended before the second same-pitch note starts.
         let evs: Vec<_> = p.tracks[0].iter().filter(|(tick, _)| *tick == 480).map(|(_, e)| e).collect();
-        assert_eq!(evs.len(), 3);
+        assert_eq!(evs.len(), 2);
         assert!(matches!(evs[0], Ev::Off { pitch: 60, ch: 3, .. }));
-        assert!(matches!(evs[1], Ev::Cc { cc: 11, ch: 3, value: 127, .. }));
-        assert!(matches!(evs[2], Ev::On { pitch: 60, ch: 3, .. }));
+        assert!(matches!(evs[1], Ev::On { pitch: 60, ch: 3, .. }));
     }
 
     #[test]
-    fn controllers_only_from_env_and_glide() {
+    fn controllers_only_from_glide() {
         let a = clip(
             4.0,
             vec![
@@ -449,7 +377,7 @@ mod tests {
                 note(2.0, 0.0, 1.0, 62, 100),
             ],
         );
-        let plain = parse(&write(&[Track { clip: &a, channel: 3, env: None, glide: Some(60), slur: false }], 2.0));
+        let plain = parse(&write(&[Track { clip: &a, channel: 3, glide: Some(60) }]));
         let ccs: Vec<(u64, u8)> = plain.tracks[0]
             .iter()
             .filter_map(|(tick, ev)| match ev {
@@ -468,35 +396,7 @@ mod tests {
             .collect();
         assert_eq!(values, vec![127, 60]);
 
-        let env = Env { attack: 0.05, decay: 0.05, sustain: 0.5, release: 0.05 };
-        let with_env = parse(&write(&[Track { clip: &a, channel: 3, env: Some(env), glide: None, slur: false }], 2.0));
-        let cc11: Vec<(u64, u8)> = with_env.tracks[0]
-            .iter()
-            .filter_map(|(tick, ev)| match ev {
-                Ev::Cc { cc: 11, value, .. } => Some((*tick, *value)),
-                _ => None,
-            })
-            .collect();
-        assert!(cc11.len() > 2);
-        assert_eq!(cc11[0], (0, 0));
-        assert!(cc11.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 != w[1].1));
-    }
-
-    #[test]
-    fn release_delays_note_off_within_next_note_and_clip_end() {
-        let env = Env { attack: 0.0, decay: 0.0, sustain: 1.0, release: 0.25 };
-        let a = clip(
-            2.0,
-            vec![
-                note(0.0, 0.0, 0.5, 60, 100),
-                note(0.75, 0.0, 1.0, 62, 100),
-            ],
-        );
-        let p = parse(&write(&[Track { clip: &a, channel: 0, env: Some(env), glide: None, slur: false }], 2.0));
-        let t = &p.tracks[0];
-        // 0.25 s release at 2 beats/s is 480 ticks: first note reaches the next start (720),
-        // second note would end at 2160 and is cut at the clip end (1920).
-        assert!(t.contains(&(720, Ev::Off { ch: 0, pitch: 60, vel: 0 })));
-        assert!(t.contains(&(1920, Ev::Off { ch: 0, pitch: 62, vel: 0 })));
+        let none = parse(&write(&[Track { clip: &a, channel: 3, glide: None }]));
+        assert!(!none.tracks[0].iter().any(|(_, e)| matches!(e, Ev::Cc { .. })));
     }
 }

@@ -18,7 +18,6 @@ fn seq() -> SeqSettings {
         density: 1.0,
         vel_min: 1,
         vel_max: 127,
-        env: None,
         articulation: Articulation::Normal,
         glide: 0,
         progression: None,
@@ -708,33 +707,6 @@ fn legato_overlaps_notes_and_stop_releases_everything() {
         }
     });
     assert_eq!(sounding(&notes), 0);
-}
-
-#[test]
-fn envelope_sends_cc11_before_note_on_and_resets_after_stop() {
-    let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
-    let mut s = settings();
-    s.seq[0].len = 16;
-    s.seq[0].quantize = false;
-    s.seq[0].env = Some(Env { attack: 1.0, decay: 0.5, sustain: 0.5, release: 0.5 });
-    let mut events = vec![];
-    let mut pl = Player::default();
-    pl.process(&block(0.0, 600), &s, false, &p, &Pattern::default(), |e| events.push(e));
-    assert!(matches!(events[0], Out::Cc { cc: 11, value: 0, .. }));
-    assert!(matches!(events[1], Out::Note(n) if n.on && n.pitch == 60));
-    let mut stop = vec![];
-    pl.process(&Block { playing: false, ..block(0.025, 64) }, &s, false, &p, &p, |e| stop.push(e));
-    assert!(stop.iter().any(|e| matches!(e, Out::Cc { channel: 0, cc: 11, value: 127, .. })));
-
-    let mut s = settings();
-    s.seq[0].len = 16;
-    s.seq[0].quantize = false;
-    let mut events = vec![];
-    let mut pl = Player::default();
-    pl.process(&block(0.0, 600), &s, false, &p, &Pattern::default(), |e| events.push(e));
-    pl.process(&Block { playing: false, ..block(0.025, 64) }, &s, false, &p, &p, |e| events.push(e));
-    assert!(events.iter().all(|e| matches!(e, Out::Note(_))));
 }
 
 #[test]

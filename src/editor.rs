@@ -108,7 +108,6 @@ struct Ui {
     active_slot: usize,
     /// 0 = SEQ A, 1 = SEQ B.
     edit: usize,
-    include_cc: bool,
     /// Bottom line: help for the control under the mouse, or the result of the last action.
     status: String,
     /// Step under the mouse; its values replace the status.
@@ -124,7 +123,7 @@ const WELCOME: &str = "Hover a control for help. Drag knobs up or down, click st
 struct PanelKey {
     edit: usize,
     frozen: [bool; 2],
-    links: [bool; 8],
+    links: [bool; 7],
     link_freeze: bool,
 }
 
@@ -196,7 +195,6 @@ enum UiEvent {
     Undo,
     Reset,
     Edit(usize),
-    ToggleCc,
     ToggleFreeze(usize),
     Say(String),
 }
@@ -318,7 +316,6 @@ impl Model for Ui {
             UiEvent::HoverStep(seq, idx) => self.hover = Some((*seq, *idx)),
             UiEvent::LeaveStep => self.hover = None,
             UiEvent::Edit(q) => self.edit = *q,
-            UiEvent::ToggleCc => self.include_cc = !self.include_cc,
             UiEvent::ToggleFreeze(q) => self.toggle_freeze(cx, *q),
             UiEvent::Say(text) => self.say(text.as_str().to_string()),
             UiEvent::SelectSlot(i) => {
@@ -422,7 +419,6 @@ pub fn create(params: Arc<CorruptParams>, shared: Arc<Shared>) -> Option<Box<dyn
             shared: shared.clone(),
             active_slot: 0,
             edit: 0,
-            include_cc: true,
             status: WELCOME.to_string(),
             hover: None,
             cleared: None,
@@ -440,7 +436,7 @@ pub fn create(params: Arc<CorruptParams>, shared: Arc<Shared>) -> Option<Box<dyn
                 divider(cx);
                 panel_corruption_notes(cx, state.edit);
                 divider(cx);
-                panel_env_art_overlap(cx, state.edit);
+                panel_art_overlap(cx, state.edit);
                 divider(cx);
                 pitch_row(cx, state.edit);
                 divider(cx);
@@ -499,7 +495,7 @@ fn sequencer(cx: &mut Context) {
             .class("seqheadcell")
             .width(Pixels(84.0));
             HStack::new(cx, |cx| {
-                Label::new(cx, "CH").class("hlabel").on_over(hint("MIDI channel of this sequence. Separate envelopes need separate channels."));
+                Label::new(cx, "CH").class("hlabel").on_over(hint("MIDI channel of this sequence. Leave it at 1 in Ableton Live."));
                 link_button(cx, Link::Channel).toggle_class("off", Ui::params.map(|p| is_locked(p, Scope::Any)));
             })
             .class("seqheadcell")
@@ -566,9 +562,9 @@ fn step_row(cx: &mut Context, seq: usize) {
         let ch_scope = Scope::Panel { edit: seq, link: Link::Channel };
         let ch_get = int_getter(move |p: &CorruptParams| &p.source(seq, Link::Channel).channel);
         HStack::new(cx, |cx| {
-            int_step_button(cx, ch_get, -1, 1, 16, 22.0, "MIDI channel of this sequence. Separate envelopes need separate channels.", ch_scope);
+            int_step_button(cx, ch_get, -1, 1, 16, 22.0, "MIDI channel of this sequence. Leave it at 1 in Ableton Live.", ch_scope);
             Label::new(cx, Ui::params.map(move |p| p.source(seq, Link::Channel).channel.value().to_string())).class("val");
-            int_step_button(cx, ch_get, 1, 1, 16, 22.0, "MIDI channel of this sequence. Separate envelopes need separate channels.", ch_scope);
+            int_step_button(cx, ch_get, 1, 1, 16, 22.0, "MIDI channel of this sequence. Leave it at 1 in Ableton Live.", ch_scope);
         })
         .class("pm")
         .width(Pixels(88.0))
@@ -576,7 +572,7 @@ fn step_row(cx: &mut Context, seq: usize) {
         .top(Stretch(1.0))
         .bottom(Stretch(1.0))
         .toggle_class("off", Ui::params.map(move |p| is_locked(p, ch_scope)))
-        .on_over(hint("MIDI channel of this sequence. Separate envelopes need separate channels."));
+        .on_over(hint("MIDI channel of this sequence. Leave it at 1 in Ableton Live."));
     })
     .class("seqrow");
 }
@@ -1150,98 +1146,11 @@ fn notes_range_column(cx: &mut Context, q: usize) {
     .bottom(Stretch(1.0));
 }
 
-fn panel_env_art_overlap(cx: &mut Context, edit: usize) {
+fn panel_art_overlap(cx: &mut Context, edit: usize) {
     let q = edit;
-    let env = Scope::Panel { edit, link: Link::Env };
     let art = Scope::Panel { edit, link: Link::Art };
     let both = Scope::Both;
     HStack::new(cx, |cx| {
-        VStack::new(cx, |cx| {
-            HStack::new(cx, |cx| {
-                Label::new(cx, "ENVELOPE").class("paneltitle2");
-                bool_button(
-                    cx,
-                    move |p: &CorruptParams| &p.source(q, Link::Env).env,
-                    "ON",
-                    Units::Pixels(34.0),
-                    "Sends volume as CC11. The synth must respond to it. Works with FREE and SYNC length.",
-                    env,
-                );
-                stretch(cx);
-                link_button(cx, Link::Env);
-            })
-            .class("pt2");
-            HStack::new(cx, |cx| {
-                let curve_params = Ui::params.map(move |p| {
-                    let s = p.source(q, Link::Env);
-                    (
-                        s.attack.unmodulated_normalized_value(),
-                        s.decay.unmodulated_normalized_value(),
-                        s.sustain.value(),
-                        s.release.unmodulated_normalized_value(),
-                    )
-                });
-                EnvCurve { params: Ui::params.get(cx), edit: q }
-                    .build(cx, |_| {})
-                    .class("envcurve")
-                    .width(Pixels(150.0))
-                    .height(Pixels(56.0))
-                    .top(Stretch(1.0))
-                    .bottom(Stretch(1.0))
-                    .bind(curve_params, |mut h: Handle<EnvCurve>, _| h.needs_redraw());
-                knob(
-                    cx,
-                    move |p: &CorruptParams| &p.source(q, Link::Env).attack,
-                    "ATTACK",
-                    46.0,
-                    58.0,
-                    false,
-                    "Time to full volume.",
-                    env,
-                    Limit::None,
-                );
-                knob(
-                    cx,
-                    move |p: &CorruptParams| &p.source(q, Link::Env).decay,
-                    "DECAY",
-                    46.0,
-                    58.0,
-                    false,
-                    "Time to fall to the sustain level.",
-                    env,
-                    Limit::None,
-                );
-                knob(
-                    cx,
-                    move |p: &CorruptParams| &p.source(q, Link::Env).sustain,
-                    "SUSTAIN",
-                    46.0,
-                    58.0,
-                    false,
-                    "Level while the note is held.",
-                    env,
-                    Limit::None,
-                );
-                knob(
-                    cx,
-                    move |p: &CorruptParams| &p.source(q, Link::Env).release,
-                    "RELEASE",
-                    46.0,
-                    58.0,
-                    false,
-                    "Fade after the note.",
-                    env,
-                    Limit::None,
-                );
-            })
-            .class("panelbody")
-            .col_between(Pixels(4.0))
-            .toggle_class("off", Ui::params.map(move |p| !p.source(q, Link::Env).env.value()));
-        })
-        .class("panel")
-        .width(Pixels(430.0))
-        .toggle_class("off", Ui::params.map(move |p| is_locked(p, env)));
-
         VStack::new(cx, |cx| {
             HStack::new(cx, |cx| {
                 Label::new(cx, "ARTICULATION").class("paneltitle2");
@@ -1308,7 +1217,7 @@ fn panel_env_art_overlap(cx: &mut Context, edit: usize) {
             .col_between(Pixels(8.0));
         })
         .class("panel")
-        .width(Pixels(325.0))
+        .width(Pixels(430.0))
         .toggle_class("off", Ui::params.map(move |p| is_locked(p, art)));
 
         VStack::new(cx, |cx| {
@@ -1631,12 +1540,6 @@ fn freeze_row(cx: &mut Context) {
         ] {
             tile(cx, seqs, label, width);
         }
-        Button::new(cx, |cx| cx.emit(UiEvent::ToggleCc), |cx| Label::new(cx, "INCLUDE CC"))
-            .class("btn")
-            .width(Pixels(92.0))
-            .height(Pixels(26.0))
-            .toggle_class("on", Ui::include_cc)
-            .on_over(hint("Adds envelope and glide data to the clip."));
     })
     .class("row");
 }
@@ -1696,8 +1599,7 @@ impl View for MidiTile {
                 if (x - sx).abs() >= 4.0 || (y - sy).abs() >= 4.0 {
                     self.armed = None;
                     self.fired = true;
-                    let with_cc = Ui::include_cc.get(cx);
-                    let result = crate::export_clip(&self.params, &self.shared, self.seqs, with_cc);
+                    let result = crate::export_clip(&self.params, &self.shared, self.seqs);
                     cx.release();
                     match result {
                         Ok(path) => {
@@ -1725,8 +1627,7 @@ impl View for MidiTile {
 }
 
 fn export_now(cx: &mut EventContext, params: &CorruptParams, shared: &Shared, seqs: [bool; 2]) {
-    let with_cc = Ui::include_cc.get(cx);
-    match crate::export_clip(params, shared, seqs, with_cc) {
+    match crate::export_clip(params, shared, seqs) {
         Ok(path) => cx.emit(UiEvent::Say(format!("Exported MIDI to {}.", path.display()))),
         Err(e) => cx.emit(UiEvent::Say(e)),
     }
@@ -1994,54 +1895,6 @@ impl View for StepCell {
             let c = if st.gate { vg::Color::rgb(0x0a, 0x0a, 0x0a) } else { vg::Color::rgb(0xf0, 0xf0, 0xf0) };
             canvas.fill_path(&mark, &vg::Paint::color(c));
         }
-    }
-}
-
-struct EnvCurve {
-    params: Arc<CorruptParams>,
-    edit: usize,
-}
-
-impl View for EnvCurve {
-    fn element(&self) -> Option<&'static str> {
-        Some("envcurve")
-    }
-
-    fn draw(&self, cx: &mut DrawContext, canvas: &mut Canvas) {
-        let b = cx.bounds();
-        let s = self.params.source(self.edit, Link::Env);
-        let op = cx.opacity().clamp(0.0, 1.0) as f32;
-        let a = s.attack.unmodulated_normalized_value().clamp(0.0, 1.0) as f32;
-        let d = s.decay.unmodulated_normalized_value().clamp(0.0, 1.0) as f32;
-        let hold = s.sustain.value().clamp(0.0, 1.0) as f32;
-        let r = s.release.unmodulated_normalized_value().clamp(0.0, 1.0) as f32;
-
-        let mut bg = vg::Path::new();
-        bg.rect(b.x, b.y, b.w, b.h);
-        canvas.fill_path(&bg, &vg::Paint::color(vg::Color::rgba(0x11, 0x11, 0x11, (255.0 * op) as u8)));
-
-        let w = b.w;
-        let h = b.h;
-        let top = b.y + 3.0;
-        let bottom = b.y + h - 3.0;
-        let avail = ((w - 12.0 - 30.0) / 3.0).max(1.0);
-        let x1 = b.x + 4.0 + a * avail;
-        let x2 = x1 + 4.0 + d * avail;
-        let x3 = x2 + 30.0;
-        let x4 = (x3 + 4.0 + r * avail).min(b.x + w - 3.0);
-        let y = bottom - (h - 6.0) * hold;
-
-        let mut path = vg::Path::new();
-        path.move_to(b.x + 2.0, bottom);
-        path.line_to(x1, top);
-        path.line_to(x2, y);
-        path.line_to(x3, y);
-        path.line_to(x4, bottom);
-        path.close();
-        canvas.fill_path(&path, &vg::Paint::color(vg::Color::rgba(0xff, 0xff, 0xff, (0x22 as f32 * op) as u8)));
-        let mut paint = vg::Paint::color(vg::Color::rgba(0xe8, 0xe8, 0xe8, (255.0 * op) as u8));
-        paint.set_line_width(2.0);
-        canvas.stroke_path(&path, &paint);
     }
 }
 

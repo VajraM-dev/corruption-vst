@@ -4,7 +4,7 @@ pub mod engine;
 mod midi_file;
 
 use engine::{
-    Articulation, Block, Clip, Env, History, Out, Pattern, PatternData, Player, Progression, Rng, SeqSettings, Settings, ARTICULATIONS, CHORDS, CLOCKS, KEYS, LENGTHS, OVERLAPS,
+    Articulation, Block, Clip, History, Out, Pattern, PatternData, Player, Progression, Rng, SeqSettings, Settings, ARTICULATIONS, CHORDS, CLOCKS, KEYS, LENGTHS, OVERLAPS,
     PROGRESSIONS, SCALES, STEPS,
 };
 use nih_plug::params::persist::PersistentField;
@@ -89,9 +89,8 @@ pub struct Shared {
     pub bulk: Mutex<Option<(Settings, u8)>>,
     /// Copy of what was played last, for clips of sequences that are not frozen.
     pub history: Mutex<[History; 2]>,
-    /// Bar length in beats and beats per second, as f64 bits.
+    /// Bar length in beats, as f64 bits.
     pub bar: AtomicU64,
-    pub beats_per_sec: AtomicU64,
     /// Native window the editor sits in, for dragging out of it. 0 = none.
     pub parent: AtomicUsize,
 }
@@ -136,17 +135,6 @@ pub struct SeqParams {
     pub note_len: FloatParam,
     #[id = "octaves"]
     pub octaves: IntParam,
-
-    #[id = "env"]
-    pub env: BoolParam,
-    #[id = "attack"]
-    pub attack: FloatParam,
-    #[id = "decay"]
-    pub decay: FloatParam,
-    #[id = "sustain"]
-    pub sustain: FloatParam,
-    #[id = "release"]
-    pub release: FloatParam,
 
     /// Index into ARTICULATIONS.
     #[id = "art"]
@@ -229,8 +217,6 @@ pub struct CorruptParams {
     pub link_corrupt: BoolParam,
     #[id = "linknotes"]
     pub link_notes: BoolParam,
-    #[id = "linkenv"]
-    pub link_env: BoolParam,
     #[id = "linkart"]
     pub link_art: BoolParam,
     #[id = "linkpitch"]
@@ -282,25 +268,18 @@ fn degree(name: &str, i: usize) -> IntParam {
     choice(name, PROGRESSIONS[0].2[i] as i32, vec!["1", "2", "3", "4", "5", "6", "7"])
 }
 
-fn time(name: &str, default: f32) -> FloatParam {
-    FloatParam::new(name, default, FloatRange::Skewed { min: 0.0, max: 2000.0, factor: FloatRange::skew_factor(-1.5) })
-        .with_unit(" ms")
-        .with_value_to_string(formatters::v2s_f32_rounded(0))
-}
-
 /// Links that make both sequences use the values of A.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Link {
     Corrupt,
     Notes,
-    Env,
     Art,
     Pitch,
     Prog,
     Len,
     Channel,
 }
-pub const LINKS: [Link; 8] = [Link::Corrupt, Link::Notes, Link::Env, Link::Art, Link::Pitch, Link::Prog, Link::Len, Link::Channel];
+pub const LINKS: [Link; 7] = [Link::Corrupt, Link::Notes, Link::Art, Link::Pitch, Link::Prog, Link::Len, Link::Channel];
 
 impl SeqParams {
     pub fn chords(&self) -> [&IntParam; CHORDS] {
@@ -321,11 +300,6 @@ impl SeqParams {
             len_sync: choice(&n("Synced Length"), 0, LENGTHS.iter().map(|l| l.0).collect()),
             note_len: percent(&n("Note Length"), 0.8, 0.05),
             octaves: int(&n("Random Range"), 2, 1, 4),
-            env: BoolParam::new(n("Envelope"), false),
-            attack: time(&n("Attack"), 5.0),
-            decay: time(&n("Decay"), 150.0),
-            sustain: percent(&n("Sustain"), 0.6, 0.0),
-            release: time(&n("Release"), 100.0),
             articulation: choice(&n("Articulation"), 0, ARTICULATIONS.iter().map(|a| a.0).collect()),
             glide: int(&n("Glide Time"), 64, 0, 127),
             scale: choice(&n("Scale"), 0, SCALES.iter().map(|s| s.0).collect()),
@@ -366,7 +340,6 @@ impl Default for CorruptParams {
             // Projects from before 0.4 have no links saved: these defaults make them sound as they did.
             link_corrupt: link("Corruption", true),
             link_notes: link("Notes", true),
-            link_env: link("Envelope", true),
             link_art: link("Articulation", true),
             link_pitch: link("Pitch", true),
             link_prog: link("Progression", true),
@@ -389,7 +362,6 @@ impl CorruptParams {
         match l {
             Link::Corrupt => &self.link_corrupt,
             Link::Notes => &self.link_notes,
-            Link::Env => &self.link_env,
             Link::Art => &self.link_art,
             Link::Pitch => &self.link_pitch,
             Link::Prog => &self.link_prog,
@@ -433,7 +405,6 @@ impl CorruptParams {
         match l {
             Link::Corrupt => pairs!(corrupt, pitch, gate, vel, swing),
             Link::Notes => pairs!(density, vel_min, vel_max, len_sync, note_len, octaves),
-            Link::Env => pairs!(env, attack, decay, sustain, release),
             Link::Art => pairs!(articulation, glide),
             Link::Pitch => pairs!(scale, key, octave, quantize, clock),
             Link::Prog => pairs!(progression, preset, chord1, chord2, chord3, chord4, chord_bars, evolve),
@@ -450,15 +421,13 @@ impl CorruptParams {
         // max/min, not clamp: they also turn NaN into a number.
         let float = |p: &FloatParam, min: f32, max: f32| get(p.as_ptr()).max(min).min(max);
         let source = |l: Link| if q == 0 || on(self.link(l)) { &self.a } else { &self.b };
-        let (c, n, e, a, p, g) = (
+        let (c, n, a, p, g) = (
             source(Link::Corrupt),
             source(Link::Notes),
-            source(Link::Env),
             source(Link::Art),
             source(Link::Pitch),
             source(Link::Prog),
         );
-        let seconds = |p: &FloatParam| float(p, 0.0, 2000.0) as f64 / 1000.0;
         let sync = index(&n.len_sync, LENGTHS.len());
         SeqSettings {
             len: int(if q == 0 || on(&self.link_len) { &self.len_a } else { &self.len_b }, 1, STEPS as i32) as usize,
@@ -475,12 +444,6 @@ impl CorruptParams {
             density: float(&n.density, 0.0, 1.0),
             vel_min: int(&n.vel_min, 1, 127) as u8,
             vel_max: int(&n.vel_max, 1, 127) as u8,
-            env: on(&e.env).then(|| Env {
-                attack: seconds(&e.attack),
-                decay: seconds(&e.decay),
-                sustain: float(&e.sustain, 0.0, 1.0) as f64,
-                release: seconds(&e.release),
-            }),
             articulation: ARTICULATIONS[index(&a.articulation, ARTICULATIONS.len())].1,
             glide: int(&a.glide, 0, 127) as u8,
             progression: on(&g.progression).then(|| Progression {
@@ -555,7 +518,7 @@ impl CorruptParams {
 }
 
 /// Writes the frozen bars, or the last ones played, of the chosen sequences to a MIDI file and returns its path.
-pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2], with_cc: bool) -> Result<PathBuf, String> {
+pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2]) -> Result<PathBuf, String> {
     let s = params.settings();
     let bar = f64::from_bits(shared.bar.load(Relaxed));
     let mut clips = [Clip::default(), Clip::default()];
@@ -567,25 +530,19 @@ pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2], wit
             shared.history.lock().unwrap_or_else(|e| e.into_inner())[q].capture(s.freeze_bars, bar, &mut clips[q]);
         }
     }
-    let mut tracks: Vec<_> = (0..2)
+    let tracks: Vec<_> = (0..2)
         .filter(|&q| clips[q].beats > 0.0)
         .map(|q| midi_file::Track {
             clip: &clips[q],
             channel: s.seq[q].channel,
-            // An empty track must not turn the other one's volume down.
-            env: s.seq[q].env.filter(|_| with_cc && !clips[q].notes.is_empty()),
-            slur: matches!(s.seq[q].articulation, Articulation::Legato | Articulation::Glide),
-            glide: (with_cc && s.seq[q].articulation == Articulation::Glide).then_some(s.seq[q].glide),
+            glide: (s.seq[q].articulation == Articulation::Glide).then_some(s.seq[q].glide),
         })
         .collect();
     if tracks.is_empty() {
         return Err("Nothing to export yet. Play at least one full bar first.".to_string());
     }
-    // One clip, also for both sequences. The winner leads the shared envelope, as it does live.
-    if seqs == [true, true] && s.winner == 1 {
-        tracks.reverse();
-    }
-    let bytes = midi_file::write(&tracks, f64::from_bits(shared.beats_per_sec.load(Relaxed)));
+    // One clip, also for both sequences.
+    let bytes = midi_file::write(&tracks);
 
     let base = if drag::SUPPORTED { std::env::temp_dir() } else { std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from) };
     let dir = base.join("Corruption MIDI");
@@ -648,7 +605,6 @@ impl Default for Corrupt {
             bulk: Mutex::new(None),
             history: Mutex::new([History::with_room(), History::with_room()]),
             bar: AtomicU64::new(4f64.to_bits()),
-            beats_per_sec: AtomicU64::new(2f64.to_bits()),
             parent: AtomicUsize::new(0),
         };
         Self { params, shared: Arc::new(shared), player: Player::default(), sample_rate: 44100.0, unsaved_clips: false }
@@ -746,7 +702,6 @@ impl Plugin for Corrupt {
             _ => 4.0,
         };
         self.shared.bar.store(bar.to_bits(), Relaxed);
-        self.shared.beats_per_sec.store(beats_per_sec.to_bits(), Relaxed);
         let block = Block {
             playing: t.playing && beats.is_some(),
             beats: beats.unwrap_or(0.0),
