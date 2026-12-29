@@ -517,6 +517,27 @@ impl CorruptParams {
     }
 }
 
+/// The bars the pattern would play right now, unchanged by corruption. For clips dragged before anything has played.
+fn render(pattern: &Pattern, mut s: Settings, bar: f64) -> [Clip; 2] {
+    s.hold = true;
+    for seq in &mut s.seq {
+        seq.frozen = false;
+        if let Some(p) = &mut seq.progression {
+            p.evolve = 0.0;
+        }
+    }
+    const PER_BEAT: f64 = 960.0;
+    let samples = (s.freeze_bars as f64 * bar * PER_BEAT).round() as u32;
+    let block = Block { playing: true, beats: 0.0, beats_per_sample: 1.0 / PER_BEAT, beats_per_sec: 2.0, bar, samples, loop_range: None };
+    let mut player = Player::default();
+    player.process(&block, &s, false, pattern, &Pattern::default(), |_| {});
+    [0, 1].map(|q| {
+        let mut clip = Clip::default();
+        player.history[q].capture(s.freeze_bars, bar, &mut clip);
+        clip
+    })
+}
+
 /// Writes the frozen bars, or the last ones played, of the chosen sequences to a MIDI file and returns its path.
 pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2]) -> Result<PathBuf, String> {
     let s = params.settings();
@@ -528,6 +549,9 @@ pub fn export_clip(params: &CorruptParams, shared: &Shared, seqs: [bool; 2]) -> 
         }
         if clips[q].beats == 0.0 {
             shared.history.lock().unwrap_or_else(|e| e.into_inner())[q].capture(s.freeze_bars, bar, &mut clips[q]);
+        }
+        if clips[q].beats == 0.0 {
+            clips[q] = render(&params.pattern, s, bar)[q].clone();
         }
     }
     let tracks: Vec<_> = (0..2)
@@ -779,6 +803,19 @@ mod tests {
         assert!(matches!(state.params["linknotes"], ParamValue::Bool(true)));
         assert!(matches!(state.params["b_velmax"], ParamValue::I32(127)));
         assert!(matches!(state.params["density"], ParamValue::F32(v) if v == 1.0));
+    }
+
+    #[test]
+    fn a_clip_can_be_dragged_before_anything_has_played() {
+        let p = CorruptParams::default();
+        for i in 0..STEPS {
+            p.pattern.update(0, i, |st| st.gate = i % 4 == 0);
+        }
+        let before = p.pattern.load();
+        let [a, _] = render(&p.pattern, p.settings(), 4.0);
+        // Four bars, a note on every beat.
+        assert_eq!((a.beats, a.notes.len()), (16.0, 16));
+        assert_eq!(p.pattern.load(), before);
     }
 
     #[test]

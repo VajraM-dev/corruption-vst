@@ -1532,7 +1532,7 @@ fn freeze_row(cx: &mut Context) {
         stretch(cx);
         Label::new(cx, if crate::drag::SUPPORTED { "DRAG MIDI TO DAW" } else { "EXPORT MIDI" })
             .class("l")
-            .on_over(hint("Drag into the DAW as a MIDI clip. If nothing is frozen, it takes the last bars played."));
+            .on_over(hint("Drag into the DAW as a MIDI clip. Takes the frozen bars, else the last ones played, else the steps as shown."));
         for (seqs, label, width) in [
             ([true, false], ":: SEQ A", 78.0),
             ([false, true], ":: SEQ B", 78.0),
@@ -1557,13 +1557,13 @@ fn tile(cx: &mut Context, seqs: [bool; 2], label: &'static str, width: f32) {
         .class("miditile")
         .width(Stretch(1.0))
         .height(Stretch(1.0))
-        .on_over(hint("Drag into the DAW as a MIDI clip. If nothing is frozen, it takes the last bars played."));
+        .on_over(hint("Drag into the DAW as a MIDI clip. Takes the frozen bars, else the last ones played, else the steps as shown."));
         Label::new(cx, label).class("miditile-label").hoverable(false);
     })
     .class("tile")
     .width(Pixels(width))
     .height(Pixels(26.0))
-    .on_over(hint("Drag into the DAW as a MIDI clip. If nothing is frozen, it takes the last bars played."));
+    .on_over(hint("Drag into the DAW as a MIDI clip. Takes the frozen bars, else the last ones played, else the steps as shown."));
 }
 
 struct MidiTile {
