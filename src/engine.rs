@@ -68,6 +68,8 @@ pub struct Step {
     pub gate: bool,
     /// Protected from corruption and randomise.
     pub lock: bool,
+    /// Switched on by hand: DENSITY never drops it.
+    pub keep: bool,
     /// Delay after the grid in 1/256 of a step, 0..=127.
     // shortcut: late-only swing, early hits need lookahead across the previous step.
     pub swing: u8,
@@ -75,13 +77,13 @@ pub struct Step {
 
 impl Step {
     fn to_bits(self) -> u32 {
-        u32::from_le_bytes([self.pitch, self.vel, self.gate as u8 | (self.lock as u8) << 1, self.swing])
+        u32::from_le_bytes([self.pitch, self.vel, self.gate as u8 | (self.lock as u8) << 1 | (self.keep as u8) << 2, self.swing])
     }
 
     /// Any bits give a valid step, so saved state needs no further checks.
     fn from_bits(bits: u32) -> Self {
         let [pitch, vel, flags, swing] = bits.to_le_bytes();
-        Self { pitch: pitch.min(127), vel: vel.clamp(1, 127), gate: flags & 1 != 0, lock: flags & 2 != 0, swing: swing.min(127) }
+        Self { pitch: pitch.min(127), vel: vel.clamp(1, 127), gate: flags & 1 != 0, lock: flags & 2 != 0, keep: flags & 4 != 0, swing: swing.min(127) }
     }
 }
 
@@ -169,6 +171,7 @@ impl Pattern {
                     vel: 64 + rng.below(64) as u8,
                     gate: rng.chance(0.75),
                     lock: false,
+                    keep: false,
                     // Timing at 0% must give a straight pattern.
                     swing: if rng.chance(s.swing) { rng.below(26) as u8 } else { 0 },
                 };
@@ -350,13 +353,17 @@ impl SeqSettings {
         matches!(self.articulation, Articulation::Legato | Articulation::Glide)
     }
 
-    /// Lower density drops notes in a fixed order, weak beats first.
+    /// Lower density drops notes in a fixed order, weak beats first. Locked steps and those switched on by hand always play.
     pub fn plays(&self, pattern: &Pattern, q: usize, step: usize) -> bool {
-        if !pattern.get(q, step).gate {
-            return false;
+        let st = pattern.get(q, step);
+        if !st.gate || st.keep || st.lock {
+            return st.gate;
         }
         let rank = |i: usize| (i as u8).reverse_bits();
-        let gated = (0..self.len).filter(|&i| pattern.get(q, i).gate);
+        let gated = (0..self.len).filter(|&i| {
+            let st = pattern.get(q, i);
+            st.gate && !st.keep && !st.lock
+        });
         let (total, before) = gated.fold((0, 0), |(t, b), i| (t + 1, b + (rank(i) < rank(step)) as u32));
         // The margin keeps 80% of 10 from rounding up to 9.
         before < (self.density * total as f32 - 1e-3).ceil() as u32
@@ -1157,6 +1164,7 @@ impl Player {
                 }
                 if r.chance(s.corrupt * s.gate) {
                     st.gate = !st.gate;
+                    st.keep = false;
                 }
                 if r.chance(s.corrupt * s.vel) {
                     st.vel = (st.vel as i32 + r.below(41) as i32 - 20).clamp(1, 127) as u8;

@@ -988,7 +988,7 @@ fn panel_corruption_notes(cx: &mut Context, edit: usize) {
                     46.0,
                     58.0,
                     false,
-                    "How many of the notes play. 100% plays the pattern as drawn.",
+                    "How many of the notes play. Steps you switch on by hand always play.",
                     notes,
                     Limit::None,
                 );
@@ -1815,9 +1815,11 @@ impl View for StepCell {
                 let Some(d) = self.drag.take() else { return };
                 cx.release();
                 if !d.moved {
+                    // A step dropped by DENSITY is silent: a click makes it play, like any silent step.
+                    let on = !self.params.settings().seq[self.seq].plays(&self.params.pattern, self.seq, self.idx);
                     self.params.pattern.update(self.seq, self.idx, |st| match d.edit {
                         Edit::Timing => st.swing = 0,
-                        _ => st.gate = !st.gate,
+                        _ => (st.gate, st.keep) = (on, on),
                     });
                 }
                 meta.consume();

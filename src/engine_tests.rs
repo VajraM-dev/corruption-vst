@@ -43,8 +43,8 @@ fn settings() -> Settings {
 fn pattern(gate_b: bool) -> Pattern {
     let p = Pattern::default();
     for i in 0..STEPS {
-        p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
-        p.set(1, i, Step { pitch: 48, vel: 100, gate: gate_b, lock: false, swing: 0 });
+        p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+        p.set(1, i, Step { pitch: 48, vel: 100, gate: gate_b, lock: false, keep: false, swing: 0 });
     }
     p
 }
@@ -471,8 +471,8 @@ fn frozen_sequence_ignores_overlap_losses() {
         }
         let p = Pattern::default();
         for i in 0..STEPS {
-            p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
-            p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
+            p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+            p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
         }
         let mut s = settings();
         for q in 0..2 {
@@ -493,8 +493,8 @@ fn frozen_sequence_ignores_overlap_losses() {
 #[test]
 fn overlap_priority_cuts_the_loser() {
     let p = Pattern::default();
-    p.set(0, 1, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(1, 0, Step { pitch: 72, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 1, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(1, 0, Step { pitch: 72, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     for q in 0..2 {
         s.seq[q].len = 16;
@@ -516,9 +516,9 @@ fn overlap_priority_cuts_the_loser() {
 #[test]
 fn overlap_priority_blocks_the_loser_while_the_winner_sounds() {
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(1, 0, Step { pitch: 72, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(1, 1, Step { pitch: 73, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(1, 0, Step { pitch: 72, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(1, 1, Step { pitch: 73, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     for q in 0..2 {
         s.seq[q].len = 16;
@@ -536,10 +536,10 @@ fn overlap_priority_blocks_the_loser_while_the_winner_sounds() {
 #[test]
 fn overlap_xor_silences_both_on_a_clash() {
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(0, 1, Step { pitch: 61, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(1, 1, Step { pitch: 72, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(1, 2, Step { pitch: 73, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(0, 1, Step { pitch: 61, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(1, 1, Step { pitch: 72, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(1, 2, Step { pitch: 73, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     for q in 0..2 {
         s.seq[q].len = 16;
@@ -556,8 +556,8 @@ fn overlap_xor_silences_both_on_a_clash() {
 fn overlap_alternate_takes_turns_on_clashes() {
     let p = Pattern::default();
     for i in 0..4 {
-        p.set(0, i, Step { pitch: 60 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
-        p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
+        p.set(0, i, Step { pitch: 60 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+        p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     }
     let mut s = settings();
     for q in 0..2 {
@@ -575,10 +575,10 @@ fn overlap_alternate_takes_turns_on_clashes() {
 fn overlap_fill_lets_the_loser_play_only_in_gaps() {
     let p = Pattern::default();
     for i in (0..8).step_by(2) {
-        p.set(0, i, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
+        p.set(0, i, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     }
     for i in 0..8 {
-        p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
+        p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     }
     let mut s = settings();
     for q in 0..2 {
@@ -607,9 +607,9 @@ fn overlap_fill_lets_the_loser_play_only_in_gaps() {
 #[test]
 fn overlap_shift_moves_the_clashing_note_to_the_next_free_step() {
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(0, 1, Step { pitch: 61, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(1, 0, Step { pitch: 72, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(0, 1, Step { pitch: 61, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(1, 0, Step { pitch: 72, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     for q in 0..2 {
         s.seq[q].len = 16;
@@ -646,8 +646,8 @@ fn velocity_range_maps_stored_velocities_into_the_configured_range() {
     assert_eq!(s.seq[0].velocity(64), 70);
     assert_eq!(s.seq[0].velocity(127), 100);
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 1, gate: true, lock: false, swing: 0 });
-    p.set(0, 1, Step { pitch: 61, vel: 127, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 60, vel: 1, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(0, 1, Step { pitch: 61, vel: 127, gate: true, lock: false, keep: false, swing: 0 });
     s.seq[0].len = 16;
     s.seq[0].quantize = false;
     let notes = run(&mut Player::default(), &s, &p, 0.0, 0.5, 512);
@@ -677,8 +677,8 @@ fn note_uses_minor_chord_degrees_and_octave_shift() {
 #[test]
 fn legato_overlaps_notes_and_stop_releases_everything() {
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
-    p.set(0, 1, Step { pitch: 64, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+    p.set(0, 1, Step { pitch: 64, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     s.seq[0].len = 16;
     s.seq[0].quantize = false;
@@ -712,7 +712,7 @@ fn legato_overlaps_notes_and_stop_releases_everything() {
 #[test]
 fn glide_sends_portamento_controllers() {
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 60, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     s.seq[0].len = 16;
     s.seq[0].quantize = false;
@@ -740,7 +740,7 @@ fn pattern_data_from_eight_saved_steps_repeats() {
                         pitch: 48 + q as u8 * 12 + i as u8,
                         vel: 100,
                         gate: i % 2 == 0,
-                        lock: false,
+                        lock: false, keep: false,
                         swing: i as u8 * 3,
                     })
                     .to_bits()
@@ -760,8 +760,8 @@ fn pattern_data_from_eight_saved_steps_repeats() {
 fn every_note_on_has_a_note_off_for_all_articulations_and_overlaps() {
     let p = Pattern::default();
     for i in 0..STEPS {
-        p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, swing: 0 });
-        p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: i % 2 == 0, lock: false, swing: 0 });
+        p.set(0, i, Step { pitch: 48 + i as u8, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
+        p.set(1, i, Step { pitch: 72 + i as u8, vel: 100, gate: i % 2 == 0, lock: false, keep: false, swing: 0 });
     }
     // A coarser sample rate keeps 8 bars quick while still stepping whole samples per note.
     let samples = 1600u32;
@@ -833,7 +833,7 @@ fn staccato_halves_and_legato_fills_the_gap() {
 #[test]
 fn chosen_chords_move_the_pattern_bar_by_bar() {
     let p = Pattern::default();
-    p.set(0, 0, Step { pitch: 48, vel: 100, gate: true, lock: false, swing: 0 });
+    p.set(0, 0, Step { pitch: 48, vel: 100, gate: true, lock: false, keep: false, swing: 0 });
     let mut s = settings();
     s.seq[0] = SeqSettings { len: 16, progression: Some(Progression { chords: [0, 3, 5, 6], bars_per_chord: 1, evolve: 0.0 }), ..s.seq[0] };
     let notes = run(&mut Player::default(), &s, &p, 0.0, 16.0, 512);
@@ -841,4 +841,19 @@ fn chosen_chords_move_the_pattern_bar_by_bar() {
     // C minor: i, iv, then VI and VII below the root.
     assert_eq!(ons, [48, 53, 44, 46]);
     assert_eq!([0, 1, 2, 4].map(|d| chord_name(0, d)), ["i", "ii°", "III", "v"]);
+}
+
+#[test]
+fn hand_placed_steps_play_at_any_density() {
+    let p = pattern(false);
+    p.update(0, 5, |st| st.keep = true);
+    p.update(0, 7, |st| st.lock = true);
+    let on = |density| {
+        let s = SeqSettings { density, ..seq() };
+        (0..8).filter(|&i| s.plays(&p, 0, i)).collect::<Vec<_>>()
+    };
+    assert_eq!(on(0.0), [5, 7]);
+    // Half of the six others.
+    assert_eq!(on(0.5).len(), 5);
+    assert_eq!(on(1.0).len(), 8);
 }

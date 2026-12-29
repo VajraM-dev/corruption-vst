@@ -34,7 +34,7 @@ Each sequence has its own MIDI channel. Ableton Live merges a plugin's MIDI chan
 | LINK ALL | Links everything, FREEZE included: A and B change and freeze together. Press again to separate them. |
 | CORRUPT | How much the sequence's patterns mutate. Scales every mutation chance. |
 | PITCH, GATE, VELOCITY, TIMING | Chance that a step's pitch, gate, velocity, or timing changes per cycle, scaled by CORRUPT. |
-| DENSITY | How many notes play. 100% plays the pattern as drawn. |
+| DENSITY | How many of the notes play. Steps you switch on by hand, and locked steps, always play. |
 | VEL MIN, VEL MAX | Lowest and highest velocity used by the sequence. |
 | LENGTH | Note length. FREE uses percent of a step. Synced modes run from 1/2 to 1/64. |
 | ARTICULATION | NORMAL, STACCATO, LEGATO, or GLIDE. Glide sends CC65 and CC5 portamento. |
