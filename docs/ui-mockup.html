@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Corruption UI mockup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#2a2a2a;font:12.8px "Noto Sans","Segoe UI",sans-serif;color:#e6e6e6;padding:16px;user-select:none}
+#win{width:1180px;margin:auto;background:#0a0a0a;outline:1px solid #444}
+.row{display:flex;gap:8px;padding:8px 14px;border-bottom:1px solid #242424;align-items:center}
+.sp{flex:1}
+h1{font-size:25.6px;line-height:1;margin:0;color:#fff}
+.l{font-size:11.2px;font-weight:700;color:#a8a8a8;white-space:nowrap}
+.v{font-size:12px;font-weight:700;color:#f2f2f2;text-align:center;min-width:24px}
+button,select{font:700 11.2px "Noto Sans","Segoe UI",sans-serif;height:26px;padding:0 7px;background:#141414;border:1px solid #333;color:#b8b8b8;border-radius:0;white-space:nowrap}
+button:hover,select:hover{background:#242424;border-color:#666}
+button:focus-visible,select:focus-visible,.k:focus-visible{outline:2px solid #fff;outline-offset:1px}
+button.on{background:#e8e8e8;border-color:#fff;color:#0a0a0a}
+.link{height:18px;padding:0 6px;font-size:11.2px}
+.seg{display:flex;gap:2px}
+.pm{display:flex;align-items:center;gap:2px}.pm button{width:22px;padding:0}
+#seq{padding:8px 14px;border-bottom:1px solid #242424;display:grid;gap:6px 8px;grid-template-columns:44px 46px 54px 1fr 84px 88px;align-items:center}
+.steps{display:grid;grid-template-columns:repeat(16,1fr);gap:2px;height:54px}
+.steps.b4 .st:nth-child(4n+1):not(:first-child){margin-left:3px}
+.st{position:relative;background:#141414;border:1px solid #383838;font-weight:700;font-size:11.2px;display:flex;align-items:center;justify-content:center;color:#d8d8d8;cursor:pointer}
+.st.g{background:#d8d8d8;color:#0a0a0a}.st.out{background:#0d0d0d;color:#808080;border-color:#222}.st.out.g{background:#8a8a8a;color:#0a0a0a}
+.st i{position:absolute;left:0;right:0;bottom:0;background:#0006}.st:not(.g) i{background:#ebebeb50}
+.st.lock:after{content:"";position:absolute;top:4px;right:4px;width:7px;height:7px;background:#0a0a0a}.st.lock:not(.g):after{background:#f0f0f0}
+.st.p{outline:2px solid #fff;outline-offset:-2px;box-shadow:inset 0 0 0 4px #0a0a0a}
+.frozen .st{border-style:dashed;border-color:#fff}
+.panel{border:1px solid #383838;padding:6px 10px 8px;display:flex;flex-direction:column;gap:4px}
+.pt{display:flex;align-items:center;gap:8px;height:18px}.pt b{font-size:11.2px;color:#fff}
+.pb{display:flex;gap:8px;align-items:center;justify-content:space-between;flex:1}
+.k{width:58px;text-align:center;cursor:ns-resize}.k svg{display:block;margin:auto}.k b{display:block;font-size:12px;line-height:15px}.k span{display:block;font-size:11.2px;line-height:13px;color:#a8a8a8}
+.k.big{width:86px}.k.big span{font-weight:700;color:#c8c8c8}
+.col{display:flex;flex-direction:column;gap:4px}
+.chip{min-width:38px;height:26px;display:grid;place-items:center;border:1px solid #333;background:#111;font-weight:700;font-size:12px}
+.chip.on{background:#e8e8e8;color:#0a0a0a}
+.drag{cursor:grab;border:1px dashed #a0a0a0;background:#111;height:26px;padding:0 9px;display:flex;align-items:center;font:700 11.2px "Noto Sans","Segoe UI",sans-serif;color:#fff}
+#st{padding:7px 14px;font-size:12px;height:32px;color:#e0e0e0}
+.off{opacity:.4}
+#note{width:1180px;margin:12px auto;color:#bbb}
+</style></head><body><div id="win">
+<div class="row" style="height:46px"><h1>CORRUPTION</h1><div class="sp"></div><span class="l">MOCKUP</span></div>
+<div id="seq"></div>
+<div class="row" style="padding:6px 14px" data-h="Panels below show this sequence. A panel with LINK on changes both sequences together."><span class="l">EDITING</span><div class="seg" id="tabs"></div><span class="l" id="tabnote"></span></div>
+<div class="row" style="align-items:stretch" id="p1"></div>
+<div class="row" style="align-items:stretch" id="p2"></div>
+<div class="row" id="p3"></div>
+<div class="row" id="p4"></div>
+<div class="row" id="p5"></div>
+<div class="row" id="p6"></div>
+<div id="st">Hover a control for help. Drag knobs up or down, click steps, switch between A and B.</div>
+</div><div id="note">Non-functional preview: no MIDI, no freeze recording, no real drag out. Step pitches are examples.</div>
+<script>
+const SC=['MIN','MAJ','DOR','PHR','LYD','MIX','PNT','BLU','HRM','WHL','CHR'],KEY=['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const PROG={TECHNO:['i - i - i - bII','i - i - VI - VII','i - iv - i - v'],HOUSE:['i - VII - VI - VII','ii - V - I - vi','i - iv - VII - III'],'DRUM AND BASS':['i - VI - III - VII','i - iv - VI - v','i - VI - iv - v'],TRANCE:['VI - VII - i - i','i - VI - III - VII']};
+const base={corrupt:25,pitch:50,gate:30,vel:50,time:20,dens:80,vmin:40,vmax:115,lmode:'SYNC',len:80,sync:'1/32',range:2,env:true,a:5,d:30,s:60,r:25,art:'NORMAL',glide:80,snap:true,scale:'MIN',root:'C',oct:2,clock:'1/16',pon:true,genre:'HOUSE',prog:0,bars:1,evolve:15,steps:16,ch:1};
+const S=[{...base},{...base,corrupt:70,steps:12,ch:2,art:'GLIDE'}];
+const L={mut:false,notes:true,env:true,art:false,pitch:true,prog:true,steps:false,ch:false,freeze:false};
+const G={ed:0,overlap:'PRIORITY',prio:'A',fz:[true,false],fbars:4,cc:true,slot:1,mute:[false,false],ph:0};
+const names=['C2','Eb2','G2','Bb2','C3','D3','F2','Ab2','G2','C3','Eb3','F3','G2','Bb2','D2','C2'];
+const P=[0,1].map(q=>names.map((_,i)=>({n:names[(i*(q?5:1)+q*3)%16],g:(i*7+q*3)%5!=0,v:50+(i*37+q*20)%70,l:!q&&i==0})));
+const $=s=>document.querySelector(s);
+const c=()=>S[G.ed];
+function set(k,v,g){(L[g]?S:[c()]).forEach(s=>s[k]=v)}
+const act=[];const on=f=>'data-a="'+(act.push(f)-1)+'"';
+const btn=(t,o,f,h,x='')=>'<button class="'+(o?'on ':'')+x+'" '+on(f)+' data-h="'+h+'">'+t+'</button>';
+const seg=(a,k,g,h)=>'<div class="seg">'+a.map(v=>btn(v,c()[k]==v,()=>set(k,v,g),h)).join('')+'</div>';
+const link=(g,h)=>btn('LINK',L[g],()=>{L[g]=!L[g];if(L[g]&&LK[g])LK[g].forEach(k=>S[1-G.ed][k]=c()[k]);if(L.freeze)G.fz=[G.fz[0]||G.fz[1],G.fz[0]||G.fz[1]]},h||'On: A and B change together. Off: each keeps its own settings.','link');
+const LK={mut:['corrupt','pitch','gate','vel','time'],notes:['dens','vmin','vmax','lmode','len','sync','range'],env:['env','a','d','s','r'],art:['art','glide'],pitch:['snap','scale','root','oct','clock'],prog:['pon','genre','prog','bars','evolve'],steps:['steps'],ch:['ch']};
+function dial(v,z){const r=z/2-5,m=z/2,p=t=>{const a=(135+270*t)*Math.PI/180;return[m+r*Math.cos(a),m+r*Math.sin(a)]},arc=t=>{const e=p(t);return'M'+p(0)+'A'+r+','+r+' 0 '+(t>.667?1:0)+' 1 '+e};const a=(135+270*v)*Math.PI/180;
+return'<svg width="'+z+'" height="'+z+'" fill="none" stroke-width="3"><path d="'+arc(1)+'" stroke="#555"/>'+(v>.004?'<path d="'+arc(v)+'" stroke="#e8e8e8"/>':'')+'<circle cx="'+(m+r*.6*Math.cos(a))+'" cy="'+(m+r*.6*Math.sin(a))+'" r="3" fill="#f6f6f6"/></svg>'}
+const knob=(k,t,g,h,u='%',max=100,big)=>'<div class="k '+(big?'big':'')+'" tabindex="0" role="slider" aria-label="'+t+'" aria-valuenow="'+c()[k]+'" aria-valuemin="0" aria-valuemax="'+max+'" data-k="'+k+'" data-g="'+g+'" data-m="'+max+'" data-h="'+h+'">'+dial(c()[k]/max,big?66:46)+'<b>'+c()[k]+u+'</b><span>'+t+'</span></div>';
+const panel=(t,g,b,st,x='')=>'<div class="panel" style="'+st+'"><div class="pt"><b>'+t+'</b>'+x+'<div class="sp"></div>'+(g?link(g):'<span class="l">BOTH SEQUENCES</span>')+'</div><div class="pb">'+b+'</div></div>';
+const pm=(q,k,lo,hi,g,h)=>'<div class="pm" data-h="'+h+'">'+[-1,0,1].map(d=>d?btn(d<0?'-':'+',0,()=>{const v=Math.min(hi,Math.max(lo,S[q][k]+d));(L[g]?S:[S[q]]).forEach(s=>s[k]=v)},h):'<span class="v">'+S[q][k]+'</span>').join('')+'</div>';
+function env(){const s=c(),W=150,H=56,x1=4+s.a*.35,x2=x1+4+s.d*.35,x3=x2+30,x4=x3+4+s.r*.35,y=H-3-(H-6)*s.s/100;return'<svg width="'+W+'" height="'+H+'" style="background:#111"><path d="M2,'+(H-3)+'L'+x1+',3L'+x2+','+y+'L'+x3+','+y+'L'+x4+','+(H-3)+'" fill="#ffffff22" stroke="#e8e8e8" stroke-width="2"/></svg>'}
+function draw(){act.length=0;const s=c();
+$('#seq').innerHTML='<span></span><span></span><span></span><span></span><div class="pt"><span class="l">STEPS</span>'+link('steps')+'</div><div class="pt"><span class="l">CH</span>'+link('ch')+'</div>'+[0,1].map(q=>'<b>SEQ '+'AB'[q]+'</b>'+btn('MUTE',G.mute[q],()=>G.mute[q]=!G.mute[q],'Silences this sequence. It keeps its place and keeps mutating.')+btn('FREEZE',G.fz[q],()=>{const v=!G.fz[q];if(L.freeze)G.fz=[v,v];else G.fz[q]=v},'Loops the last bars this sequence played. Off: corruption carries on from the frozen pattern.')+
+'<div class="steps b4 '+(G.fz[q]?'frozen':'')+'">'+P[q].map((t,i)=>'<div class="st '+(t.g?'g ':'')+(i>=S[q].steps?'out ':'')+(t.l?'lock ':'')+(G.ph%S[q].steps==i?'p':'')+'" data-q="'+q+'" data-i="'+i+'" data-h="Click on/off, drag pitch, Shift+drag velocity, Alt+drag timing, right-click lock."><i style="height:'+t.v/127*25+'%"></i>'+t.n+'</div>').join('')+'</div>'+pm(q,'steps',1,16,'steps','Steps before this sequence repeats, 1 to 16.')+pm(q,'ch',1,16,'ch','MIDI channel of this sequence. Separate envelopes need separate channels.')).join('');
+$('#tabs').innerHTML=['SEQ A','SEQ B'].map((t,i)=>btn(t,G.ed==i,()=>G.ed=i,'Shows the settings of this sequence below.')).join('');
+$('#tabnote').textContent='LINKED PANELS CHANGE BOTH';
+$('#p1').innerHTML=panel('CORRUPTION','mut',knob('corrupt','CORRUPT','mut','How much this sequence rewrites itself. Scales the four chances. 0% holds the pattern.','%',100,1)+knob('pitch','PITCH','mut','Chance that a step gets a new note each cycle.')+knob('gate','GATE','mut','Chance that a step switches on or off each cycle.')+knob('vel','VELOCITY','mut','Chance that velocity changes each cycle, always within MIN and MAX.')+knob('time','TIMING','mut','Chance that a step moves later or back each cycle.'),'flex:1')+
+panel('NOTES','notes',knob('dens','DENSITY','notes','How many of the notes play. 100% plays the pattern as drawn.')+knob('vmin','VEL MIN','notes','Softest velocity.','',127)+knob('vmax','VEL MAX','notes','Loudest velocity.','',127)+'<div class="col"><span class="l">LENGTH</span>'+seg(['FREE','SYNC'],'lmode','notes','FREE: percent of a step. SYNC: locked to tempo.')+(s.lmode=='SYNC'?'<select data-s="sync" data-g="notes" data-h="Note length locked to tempo.">'+['1/2','1/4','1/8','1/8T','1/16','1/16T','1/32','1/64'].map(v=>'<option '+(v==s.sync?'selected':'')+'>'+v+'</option>').join('')+'</select>':'')+'</div>'+(s.lmode=='FREE'?knob('len','LENGTH','notes','Note length as a share of one step.'):'')+'<div class="col"><span class="l">RANDOM RANGE</span>'+seg([1,2,3,4],'range','notes','Octaves that new random notes are picked from.')+'<span class="l">OCTAVES</span></div>','flex:1.15');
+$('#p2').innerHTML=panel('ENVELOPE','env','<div class="'+(s.env?'':'off')+'" style="display:flex;gap:4px;align-items:center">'+env()+knob('a','ATTACK','env','Time to full volume.','%')+knob('d','DECAY','env','Time to fall to the sustain level.','%')+knob('s','SUSTAIN','env','Level while the note is held.')+knob('r','RELEASE','env','Fade after the note.','%')+'</div>','',btn('ON',s.env,()=>set('env',!s.env,'env'),'Sends volume as CC11. The synth must respond to it. Works with FREE and SYNC length.','link'))+
+panel('ARTICULATION','art','<div style="display:grid;grid-template-columns:1fr 1fr;gap:2px">'+[['NORMAL','Notes play at their set length.'],['STACCATO','Notes are cut to half length.'],['LEGATO','Notes overlap slightly. Set the synth to mono or legato.'],['GLIDE','Portamento: sends CC65 and CC5. Not every synth responds.']].map(([v,h])=>btn(v,s.art==v,()=>set('art',v,'art'),h)).join('')+'</div><div class="'+(s.art=='GLIDE'?'':'off')+'">'+knob('glide','GLIDE TIME','art','Portamento time, CC5.','',127)+'</div>','flex:1')+
+panel('OVERLAP','','<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px;flex:1">'+[['OFF','Both sequences play freely.'],['PRIORITY','The chosen sequence mutes the other while its note plays.'],['XOR','If both hit together, neither plays.'],['ALTERNATE','The sequences take turns winning each clash.'],['FILL','The other sequence plays only in the gaps of the chosen one.'],['SHIFT','The clashing note moves to the next free step.']].map(([v,h])=>btn(v,G.overlap==v,()=>G.overlap=v,h)).join('')+'</div><div class="col '+(/PRI|FILL|SHIFT/.test(G.overlap)?'':'off')+'"><span class="l">WINNER</span><div class="seg">'+['A','B'].map(v=>btn(v,G.prio==v,()=>G.prio=v,'Which sequence wins a clash.')).join('')+'</div></div>','flex:1.2');
+const lab=t=>'<span class="l">'+t+'</span>';
+$('#p3').innerHTML=lab('SCALE')+'<div class="seg">'+btn('SNAP',s.snap,()=>set('snap',!s.snap,'pitch'),'Moves every note to the nearest note of the scale.')+'</div>'+seg(SC,'scale','pitch','Scale.')+lab('ROOT')+seg(KEY,'root','pitch','Root note.')+'<div class="sp"></div>'+link('pitch');
+$('#p4').innerHTML=lab('OCTAVE')+seg([0,1,2,3,4,5],'oct','pitch','Root octave. Moves the whole sequence.')+lab('CLOCK')+seg(['1/4','1/8','1/8T','1/16','1/32'],'clock','pitch','Length of one step.')+'<div style="width:1px;height:26px;background:#383838"></div>'+lab('PROGRESSION')+btn('ON',s.pon,()=>set('pon',!s.pon,'prog'),'Moves the pattern through chords of the scale.')+'<select data-s="genre" data-g="prog" data-h="Genre of the presets.">'+Object.keys(PROG).map(v=>'<option '+(v==s.genre?'selected':'')+'>'+v+'</option>').join('')+'</select><select style="max-width:170px" data-s="prog" data-g="prog" data-h="Classic progressions of this genre.">'+PROG[s.genre].map((v,i)=>'<option value="'+i+'" '+(i==s.prog?'selected':'')+'>'+v+'</option>').join('')+'</select>'+lab('BARS')+seg([1,2,4],'bars','prog','Bars per chord.')+lab('EVOLVE')+btn('-',0,()=>set('evolve',Math.max(0,s.evolve-5),'prog'),'Chance that a chord is swapped for a related one each time round.')+'<span class="v">'+s.evolve+'%</span>'+btn('+',0,()=>set('evolve',Math.min(100,s.evolve+5),'prog'),'Chance that a chord is swapped for a related one each time round.')+'<div class="sp"></div>'+link('prog');
+$('#p5').innerHTML=lab('FREEZE LENGTH')+'<div class="seg">'+[1,2,4,8].map(v=>btn(v,G.fbars==v,()=>G.fbars=v,'Bars to loop, and bars in the dragged clip.')).join('')+'</div>'+lab('BARS')+link('freeze','On: FREEZE works on both sequences together.')+'<div class="sp"></div>'+lab('DRAG MIDI TO DAW')+['SEQ A','SEQ B','BOTH'].map(v=>'<div class="drag" data-h="Drag into the DAW as a MIDI clip. If nothing is frozen, it takes the last bars played.">:: '+v+'</div>').join('')+btn('INCLUDE CC',G.cc,()=>G.cc=!G.cc,'Adds envelope and glide data to the clip.');
+$('#p6').innerHTML=lab('PATTERNS')+'<div class="seg">'+[1,2,3,4,5,6,7,8].map(v=>btn(v,G.slot==v,()=>G.slot=v,'Click recalls this slot. Shift+click saves into it.')).join('')+'</div>'+btn('SAVE',0,()=>{},'Saves both sequences and all their settings.')+btn('CLEAR',0,()=>{},'Empties the slot. Press again to restore it.')+'<div class="sp"></div>'+btn('RANDOM',0,()=>{},'Rolls a new pattern. Locked steps stay.')+btn('UNDO',0,()=>{},'Brings back the previous steps.')+btn('RESTART',0,()=>{},'Starts both sequences again from step 1.');
+}
+let dr=null;
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b){const n=b.dataset.a;act[n]();draw();$('[data-a="'+n+'"]')?.focus({preventScroll:true});return}const t=e.target.closest('.st');if(t){const x=P[t.dataset.q][t.dataset.i];x.g=!x.g;draw()}});
+document.addEventListener('contextmenu',e=>{const t=e.target.closest('.st');if(t){e.preventDefault();const x=P[t.dataset.q][t.dataset.i];x.l=!x.l;draw()}});
+document.addEventListener('change',e=>{const d=e.target.dataset;if(d.s){set(d.s,d.s=='prog'?+e.target.value:e.target.value,d.g);if(d.s=='genre')set('prog',0,d.g);draw()}});
+const turn=(k,g,m,v)=>{v=Math.round(Math.min(m,Math.max(0,v)));if(k=='vmin')v=Math.min(v,c().vmax);if(k=='vmax')v=Math.max(v,c().vmin);set(k,v,g);draw()};
+document.addEventListener('pointerdown',e=>{const k=e.target.closest('.k');if(k)dr={y:e.clientY,v:c()[k.dataset.k],k:k.dataset.k,g:k.dataset.g,m:+k.dataset.m}});
+document.addEventListener('pointermove',e=>{if(dr)turn(dr.k,dr.g,dr.m,dr.v+(dr.y-e.clientY)*dr.m/150)});
+document.addEventListener('pointerup',()=>dr=null);
+document.addEventListener('keydown',e=>{const k=e.target.closest('.k'),d={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[e.key];if(k&&d){e.preventDefault();const n=k.dataset.k;turn(n,k.dataset.g,+k.dataset.m,c()[n]+d);$('[data-k="'+n+'"]').focus()}});
+document.addEventListener('mouseover',e=>{const h=e.target.closest('[data-h]');if(h)$('#st').textContent=h.dataset.h});
+draw();
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches)setInterval(()=>{G.ph++;document.querySelectorAll('.st').forEach(t=>t.classList.toggle('p',G.ph%S[t.dataset.q].steps==t.dataset.i))},180);
+</script></body></html>
