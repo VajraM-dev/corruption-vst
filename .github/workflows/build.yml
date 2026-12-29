@@ -23,15 +23,36 @@ permissions:
   contents: read
 
 jobs:
+  check-version:
+    name: Check tag version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check tag matches Cargo.toml
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "Not a tag; skipping version check."
+            exit 0
+          fi
+          version=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          if [ "$TAG" != "v$version" ]; then
+            echo "Tag $TAG does not match v$version in Cargo.toml." >&2
+            exit 1
+          fi
+
   build:
     name: ${{ matrix.name }}
-    # Default is an Intel Mac, which builds both architectures. GitHub drops Intel after August 2027: then use macos-latest.
-    runs-on: ${{ matrix.name == 'windows-x64' && 'windows-latest' || matrix.name == 'linux-x64' && 'ubuntu-22.04' || inputs.mac_runner || 'macos-15-intel' }}
+    needs: check-version
+    runs-on: ${{ matrix.name == 'windows-x64' && 'windows-latest' || 'ubuntu-22.04' }}
     strategy:
       fail-fast: false
       matrix:
-        # Macs are scarce, so pull requests skip them.
-        name: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-x64","linux-x64"]' || '["windows-x64","linux-x64","macos-universal"]') }}
+        name: [windows-x64, linux-x64]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,8 +61,6 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          # macOS builds a universal binary.
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -73,15 +92,6 @@ jobs:
           .\pluginval\pluginval.exe --strictness-level 5 --validate-in-process "target\bundled\Corruption.vst3"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Download and validate plugin (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_macOS.zip"
-          unzip -q pluginval.zip -d pluginval
-          chmod +x pluginval/pluginval.app/Contents/MacOS/pluginval
-          # GitHub's Macs have no accelerated OpenGL, which the editor needs: test the window on a real Mac.
-          pluginval/pluginval.app/Contents/MacOS/pluginval --skip-gui-tests --strictness-level 5 --validate-in-process "target/bundled/Corruption.vst3"
-
       - name: Download and validate plugin (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -96,3 +106,119 @@ jobs:
           name: Corruption-${{ matrix.name }}
           path: target/bundled/Corruption-*.zip
           if-no-files-found: error
+
+  build-mac:
+    name: macos-universal
+    needs: check-version
+    # Macs are scarce, so pull requests skip them.
+    if: github.event_name != 'pull_request'
+    # Default is an Intel Mac, which builds both architectures. GitHub drops Intel after August 2027: then use macos-latest.
+    runs-on: ${{ inputs.mac_runner || 'macos-15-intel' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          # macOS builds a universal binary.
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Run tests
+        run: cargo test --lib
+
+      - name: Bundle
+        shell: bash
+        run: bash bundle.sh
+
+      - name: Download and validate plugin (macOS)
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_macOS.zip"
+          unzip -q pluginval.zip -d pluginval
+          chmod +x pluginval/pluginval.app/Contents/MacOS/pluginval
+          # GitHub's Macs have no accelerated OpenGL, which the editor needs: test the window on a real Mac.
+          pluginval/pluginval.app/Contents/MacOS/pluginval --skip-gui-tests --strictness-level 5 --validate-in-process "target/bundled/Corruption.vst3"
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Corruption-macos-universal
+          path: target/bundled/Corruption-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [check-version, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: release-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Download available bundles
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: Corruption-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          # The Mac zip has its own job: it may be late or missing, and must not hold this release back.
+          rm -f Corruption-*-macos-universal.zip
+          ls Corruption-*-windows-x64.zip Corruption-*-linux-x64.zip
+          new=(Corruption-*.zip)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A rerun: keep the checksum of a Mac zip that is already published.
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -q macos-universal; then
+              gh release download "$TAG" --pattern '*macos-universal.zip'
+            fi
+            sha256sum Corruption-*.zip > SHA256SUMS.txt
+            gh release upload "$TAG" --clobber "${new[@]}" SHA256SUMS.txt
+          else
+            sha256sum Corruption-*.zip > SHA256SUMS.txt
+            gh release create "$TAG" --verify-tag --generate-notes "${new[@]}" SHA256SUMS.txt
+          fi
+
+  release-mac:
+    name: Release macOS
+    # Only ever adds to the release that Windows and Linux published.
+    needs: [release, build-mac]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: release-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Download macOS bundle
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: Corruption-macos-universal
+          path: release-assets
+          merge-multiple: true
+
+      - name: Add macOS bundle to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          mac=(Corruption-*-macos-universal.zip)
+          gh release download "$TAG" --pattern '*windows-x64.zip' --pattern '*linux-x64.zip'
+          sha256sum Corruption-*.zip > SHA256SUMS.txt
+          gh release upload "$TAG" --clobber "${mac[@]}" SHA256SUMS.txt
